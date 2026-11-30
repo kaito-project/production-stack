@@ -267,10 +267,13 @@ async def test_envoy_malformed_json_returns_generic_502(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("blocked_field", ["content", "reasoning"])
 async def test_envoy_block_returns_403_without_original_body_bytes(
-    envoy_binary, tmp_path, unused_tcp_port_factory
+    envoy_binary, tmp_path, unused_tcp_port_factory, blocked_field
 ):
-    body = chat_body("original-prefix-must-not-leak", "a secret")
+    document = json.loads(chat_body("original-prefix-must-not-leak", "safe reply"))
+    document["choices"][1]["message"][blocked_field] = "a secret"
+    body = json.dumps(document).encode()
     async with proxy(
         envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), body
     ) as port:
@@ -283,10 +286,18 @@ async def test_envoy_block_returns_403_without_original_body_bytes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "redacted_fields",
+    [("content",), ("reasoning",), ("content", "reasoning")],
+    ids=["content", "reasoning", "content-and-reasoning"],
+)
 async def test_envoy_redaction_replaces_body_and_content_length(
-    envoy_binary, tmp_path, unused_tcp_port_factory
+    envoy_binary, tmp_path, unused_tcp_port_factory, redacted_fields
 ):
-    body = chat_body("a secret \u56de\u590d", "safe reply")
+    document = json.loads(chat_body("safe content", "safe reply"))
+    for field in redacted_fields:
+        document["choices"][0]["message"][field] = "a secret \u56de\u590d"
+    body = json.dumps(document, ensure_ascii=False).encode()
     async with proxy(
         envoy_binary,
         tmp_path,
@@ -296,7 +307,8 @@ async def test_envoy_redaction_replaces_body_and_content_length(
     ) as port:
         status, headers, received = await asyncio.to_thread(get_response, port)
     expected = json.loads(body)
-    expected["choices"][0]["message"]["content"] = "a [REDACTED] \u56de\u590d"
+    for field in redacted_fields:
+        expected["choices"][0]["message"][field] = "a [REDACTED] \u56de\u590d"
     assert status == 200
     assert json.loads(received) == expected
     assert b"secret" not in received

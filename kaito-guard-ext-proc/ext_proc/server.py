@@ -108,7 +108,7 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
         choices = document.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ValueError("Expected non-empty choices")
-        content_changed = False
+        body_changed = False
         for choice in choices:
             if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
                 raise ValueError("Expected a choice message")
@@ -116,16 +116,26 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
             original_content = message.get("content")
             if not isinstance(original_content, str):
                 raise ValueError("Non-text choices are outside the supported scan scope")
-            result = scan_policy_output(
-                policy.scanner_configs, "", original_content, default_action=policy.action
-            )
-            if result.blocked:
-                return None
-            if result.output is None:
-                raise ValueError("Allowed guardrail result is missing output")
-            message["content"] = result.output
-            content_changed |= result.output != original_content
-        if not content_changed:
+            reasoning = message.get("reasoning")
+            if reasoning is not None and not isinstance(reasoning, str):
+                raise ValueError("Non-text reasoning is outside the supported scan scope")
+            for field, original_text in (
+                ("content", original_content),
+                ("reasoning", reasoning),
+            ):
+                if original_text is None:
+                    continue
+                result = scan_policy_output(
+                    policy.scanner_configs, "", original_text,
+                    default_action=policy.action,
+                )
+                if result.blocked:
+                    return None
+                if result.output is None:
+                    raise ValueError("Allowed guardrail result is missing output")
+                message[field] = result.output
+                body_changed |= result.output != original_text
+        if not body_changed:
             return body
         return json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
