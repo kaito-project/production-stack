@@ -22,14 +22,17 @@ from string import Template
 from unittest.mock import Mock
 
 import pytest
+from guardrail_core.streaming.openai import build_sse_data_chunk
 from guardrail_core.streaming.scanners import ScannerWindowAdapter
 
 from ext_proc.guardrail_stream import GuardrailStream
 from tests.sse_helpers import (
     DONE,
+    RESPONSE_METADATA,
     extract_stream_text,
     make_content_event,
     make_policy,
+    parse_sse_payloads,
 )
 from tests.test_sse_process import running_processor
 
@@ -205,8 +208,16 @@ async def test_real_envoy_allows_clean_sse(
         [make_content_event("se"), make_content_event("cret"), DONE],
         [make_content_event("pending"), b"data: {broken}\n\n", DONE],
         [make_content_event("pending")],
+        [
+            make_content_event("pending"),
+            build_sse_data_chunk({
+                **RESPONSE_METADATA,
+                "choices": [{"index": 0, "delta": {}, "stop_reason": 106}],
+            }).encode(),
+            DONE,
+        ],
     ],
-    ids=["cross-event-block", "malformed-event", "missing-done"],
+    ids=["cross-event-block", "malformed-event", "missing-done", "non-terminal-stop-reason"],
 )
 async def test_real_envoy_rejects_sse_without_releasing_pending_body(
     envoy_binary, tmp_path, unused_tcp_port_factory, chunks
@@ -226,23 +237,32 @@ async def test_real_envoy_rejects_sse_without_releasing_pending_body(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stop_reason", [None, 0, 106])
 async def test_real_envoy_redacts_and_waits_for_http_eof(
     envoy_binary,
     tmp_path,
     unused_tcp_port_factory,
     monkeypatch,
+    stop_reason,
 ):
     eof_gate = asyncio.Event()
     finish = Mock(wraps=GuardrailStream.finish)
     original_finish = GuardrailStream.finish
     monkeypatch.setattr(GuardrailStream, "finish", lambda self: finish(self))
     finish.side_effect = original_finish
+    terminal = build_sse_data_chunk({
+        **RESPONSE_METADATA,
+        "choices": [{
+            "index": 0, "delta": {}, "finish_reason": "stop",
+            "stop_reason": stop_reason, "token_ids": None,
+        }],
+    }).encode()
     async with running_envoy_proxy(
         envoy_binary,
         tmp_path,
         unused_tcp_port_factory,
         make_policy("redact"),
-        [make_content_event("hello se"), make_content_event("cret \u56de\u590d"), DONE],
+        [make_content_event("hello se"), make_content_event("cret \u56de\u590d"), terminal, DONE],
         eof_gate=eof_gate,
     ) as (port, upstream_chunks_sent):
         task = asyncio.create_task(asyncio.to_thread(get_response, port))
@@ -257,6 +277,11 @@ async def test_real_envoy_redacts_and_waits_for_http_eof(
     assert extract_stream_text(received) == "hello [REDACTED] \u56de\u590d"
     assert received.count(DONE) == 1
     assert received.endswith(DONE)
+    assert parse_sse_payloads(received)[-1] == {
+        **RESPONSE_METADATA,
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+    }
+    assert b"stop_reason" not in received and b"token_ids" not in received
     assert "content-length" not in headers
     finish.assert_called_once()
 

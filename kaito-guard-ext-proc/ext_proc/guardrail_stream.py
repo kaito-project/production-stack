@@ -167,8 +167,15 @@ class GuardrailStream:
             raise GuardrailStreamError("Unsupported OpenAI choice fields.")
         if choice.choice.get("logprobs") is not None:
             raise GuardrailStreamError("Non-null OpenAI logprobs are not supported.")
-        if choice.choice.get("stop_reason") is not None or choice.choice.get("token_ids") is not None:
-            raise GuardrailStreamError("Non-null vLLM stop_reason or token_ids are not supported.")
+        stop_reason = choice.choice.get("stop_reason")
+        if stop_reason is not None and (
+            type(stop_reason) is not int or stop_reason < 0 or choice.finish_reason is None
+        ):
+            raise GuardrailStreamError(
+                "vLLM stop_reason requires a non-negative integer on a terminal chunk."
+            )
+        if choice.choice.get("token_ids") is not None:
+            raise GuardrailStreamError("Non-null vLLM token_ids are not supported.")
         delta = choice.choice.get("delta") or {}
         if set(delta) - {"role", "content"}:
             raise GuardrailStreamError("Unsupported non-text OpenAI delta.")
