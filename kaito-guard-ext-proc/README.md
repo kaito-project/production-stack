@@ -126,10 +126,14 @@ the processor does not maintain per-RPC sequencing state.
   parameters are accepted. SSE, plain text, compressed bodies, header-only
   responses, and bodies without `end_of_stream` are rejected with HTTP 502.
   Responses carrying trailers are outside this phase's scope.
-- Each `choices[*].message.content` must be a string. Every choice is scanned
-  independently through `guardrail_core.buffered.scan_policy_output()`, which
-  constructs fresh scanners for each choice. The gateway delegates policy
-  execution directly to core rather than maintaining a local scanning wrapper.
+- Each `choices[*].message.content` must be a string. Optional
+  `choices[*].message.reasoning` is also scanned when it is a string; missing or
+  null reasoning is preserved, and other reasoning types produce HTTP 502.
+  Within each choice, content and then reasoning are scanned independently
+  through `guardrail_core.buffered.scan_policy_output()`, which constructs fresh
+  scanners for each field. Fields and choices are not concatenated. The gateway
+  delegates policy execution directly to core rather than maintaining a local
+  scanning wrapper.
   Empty strings are allowed. Tool-call-only responses, null/missing content,
   multipart content, empty choices, malformed UTF-8/JSON, duplicate JSON object
   keys at any depth (including escaped equivalents), and unexpected
@@ -138,13 +142,14 @@ the processor does not maintain per-RPC sequencing state.
   scanned, even when accompanied by text content.
 - Core executes scanners in configured order, respecting per-scanner action overrides.
   A blocker hit rejects the entire response with HTTP 403 and `blockMessage`,
-  including when a later choice is blocked. A redactor hit uses its sanitized
-  string, including an empty string; missing or unchanged sanitization blocks.
+  including when reasoning or a later choice is blocked, even after an earlier
+  field was redacted. A redactor hit uses its sanitized string, including an
+  empty string; missing or unchanged sanitization blocks.
   Secrets sanitization is rescanned and must pass unchanged before release.
   Unlike streaming, this path does not reorder redactors before blockers.
 - Passing responses retain the original body bytes. Redaction replaces only the
-  corresponding content strings, preserving other JSON fields, including
-  `usage` and `finish_reason`. JSON whitespace/escaping may change. Body
+  corresponding content and reasoning strings, preserving other JSON fields,
+  including `usage` and `finish_reason`. JSON whitespace/escaping may change. Body
   replacement sets `content-length` to the actual UTF-8 body byte count and removes
   stale digest/cache-validator headers through the buffered body response's
   header mutation.
@@ -154,11 +159,12 @@ the processor does not maintain per-RPC sequencing state.
   Cancellation discards the call without releasing a pending body.
 
 The gRPC tests use the real protobuf service, transport, and core scanners to
-verify pass, redact, block, and failure paths. Two additional tests run a real
+verify pass, redact, block, and failure paths. Additional tests run a real
 Envoy 1.36.11 between an HTTP client, a split-write upstream, and the gRPC
 processor. They assert HTTP 403 with exactly the block message and no original
-body content, and HTTP 200 with the expected redacted JSON, correct byte-level
-`Content-Length`, and no stale ETag. This is not the full deployment E2E matrix.
+body content, and HTTP 200 with the expected redacted content/reasoning JSON,
+correct byte-level `Content-Length`, and no stale ETag. This is not the full
+deployment E2E matrix.
 
 CI downloads the checksum-pinned official Envoy binary and runs these tests.
 Locally, provide an Envoy binary to include them (otherwise they are explicitly

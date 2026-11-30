@@ -197,7 +197,11 @@ async def test_process_passes_original_json_bytes(text):
 @pytest.mark.asyncio
 async def test_process_redacts_each_choice_preserving_other_fields():
     policy = make_policy(action="redact")
-    body = chat_body("a secret", "safe reply", "\u53e6\u4e00\u4e2a secret")
+    document = json.loads(chat_body("a secret", "safe reply", "\u53e6\u4e00\u4e2a secret"))
+    document["choices"][0]["message"]["reasoning"] = "reasoning secret"
+    document["choices"][1]["message"]["reasoning"] = "\u53e6\u4e00\u4e2a secret"
+    document["choices"][2]["message"]["reasoning"] = None
+    body = json.dumps(document, ensure_ascii=False).encode()
     async with processor(policy) as stub:
         _, result = await exchange(
             stub, body, headers=response_headers("Application/JSON; charset=utf-8")
@@ -205,6 +209,8 @@ async def test_process_redacts_each_choice_preserving_other_fields():
     common = result.response_body.response
     expected = json.loads(body)
     expected["choices"][0]["message"]["content"] = "a [REDACTED]"
+    expected["choices"][0]["message"]["reasoning"] = "reasoning [REDACTED]"
+    expected["choices"][1]["message"]["reasoning"] = "\u53e6\u4e00\u4e2a [REDACTED]"
     expected["choices"][2]["message"]["content"] = "\u53e6\u4e00\u4e2a [REDACTED]"
     assert json.loads(common.body_mutation.body) == expected
     assert set(common.header_mutation.remove_headers) == {
@@ -217,17 +223,73 @@ async def test_process_redacts_each_choice_preserving_other_fields():
 
 
 @pytest.mark.asyncio
-async def test_process_delegates_each_choice_to_core_policy_scanning(monkeypatch):
+async def test_process_delegates_each_choice_and_field_to_core_policy_scanning(monkeypatch):
     policy = make_policy(action="redact")
     scan = Mock(wraps=scan_policy_output)
     monkeypatch.setattr("ext_proc.server.scan_policy_output", scan)
+    document = json.loads(chat_body("secret", "safe reply", ""))
+    document["choices"][0]["message"]["reasoning"] = "reasoning secret"
+    document["choices"][1]["message"]["reasoning"] = ""
+    document["choices"][2]["message"]["reasoning"] = None
     async with processor(policy) as stub:
-        _, result = await exchange(stub, chat_body("secret", "safe reply", ""))
+        _, result = await exchange(stub, json.dumps(document).encode())
     assert result.HasField("response_body")
     assert scan.call_args_list == [
         ((policy.scanner_configs, "", text), {"default_action": "redact"})
-        for text in ("secret", "safe reply", "")
+        for text in ("secret", "reasoning secret", "safe reply", "", "")
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reasoning_fields",
+    [{}, {"reasoning": None}, {"reasoning": ""}, {"reasoning": "safe \u56de\u590d"}],
+)
+async def test_process_preserves_original_bytes_for_optional_safe_reasoning(reasoning_fields):
+    document = json.loads(chat_body("safe content"))
+    document["choices"][0]["message"].update(reasoning_fields)
+    body = json.dumps(document, ensure_ascii=False, indent=2).encode() + b"\n"
+    async with processor(make_policy()) as stub:
+        _, result = await exchange(stub, body)
+    assert result == pb.ProcessingResponse(response_body=pb.BodyResponse())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice_index", [0, 1])
+async def test_reasoning_blocks_whole_response_after_content_redaction(choice_index):
+    policy = make_policy(
+        {"type": "ban_substrings", "substrings": ["secret"], "action": "redact"},
+        {"type": "ban_substrings", "substrings": ["forbidden"], "action": "block"},
+        action="redact",
+    )
+    document = json.loads(chat_body("original-prefix secret", "safe second choice"))
+    document["choices"][choice_index]["message"]["reasoning"] = "forbidden reasoning"
+    body = json.dumps(document).encode()
+    async with processor(policy) as stub:
+        _, result = await exchange(stub, body)
+    assert result.WhichOneof("response") == "immediate_response"
+    assert result.immediate_response.status.code == 403
+    assert result.immediate_response.body == b"Blocked by test policy."
+    assert result.immediate_response.details == "guardrail_blocked"
+    assert b"original-prefix" not in result.SerializeToString()
+    assert b"forbidden reasoning" not in result.SerializeToString()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reasoning",
+    [42, True, [], ["private-model-text"], {"text": "private-model-text"}],
+)
+async def test_process_rejects_non_text_reasoning_without_leaking(reasoning, caplog):
+    document = json.loads(chat_body("safe content"))
+    document["choices"][0]["message"]["reasoning"] = reasoning
+    async with processor(make_policy()) as stub:
+        _, result = await exchange(stub, json.dumps(document).encode())
+    assert result.immediate_response.status.code == 502
+    assert result.immediate_response.body == b"Guardrail response processing failed."
+    assert "private-model-text" not in str(result)
+    assert "private-model-text" not in caplog.text
+    assert "Guardrail response parsing or scanning failed" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -269,24 +331,30 @@ async def test_process_preserves_configured_block_before_redact_order():
 
 
 @pytest.mark.asyncio
-async def test_process_allows_empty_redacted_content():
+@pytest.mark.parametrize("field", ["content", "reasoning"])
+async def test_process_allows_empty_redacted_text(field):
     policy = make_policy({"type": "invisible_text", "action": "redact"})
+    document = json.loads(chat_body("safe content"))
+    document["choices"][0]["message"][field] = "\u200b"
     async with processor(policy) as stub:
-        _, result = await exchange(stub, chat_body("\u200b"))
+        _, result = await exchange(stub, json.dumps(document).encode())
     assert json.loads(result.response_body.response.body_mutation.body)[
         "choices"
-    ][0]["message"]["content"] == ""
+    ][0]["message"][field] == ""
 
 
 @pytest.mark.asyncio
-async def test_process_rechecks_real_secrets_redaction():
+@pytest.mark.parametrize("field", ["content", "reasoning"])
+async def test_process_rechecks_real_secrets_redaction(field):
     policy = make_policy({"type": "secrets", "action": "redact"})
     text = 'key = "' + "AKIA" + "Z" * 16 + '"'
+    document = json.loads(chat_body("safe content"))
+    document["choices"][0]["message"][field] = text
     async with processor(policy) as stub:
-        _, result = await exchange(stub, chat_body(text))
+        _, result = await exchange(stub, json.dumps(document).encode())
     assert json.loads(result.response_body.response.body_mutation.body)[
         "choices"
-    ][0]["message"]["content"] == 'key = "******"'
+    ][0]["message"][field] == 'key = "******"'
 
 
 @pytest.mark.asyncio
@@ -389,12 +457,15 @@ async def test_process_rejects_partial_body():
 
 
 @pytest.mark.asyncio
-async def test_scanner_error_fails_closed_without_leaking(monkeypatch, caplog):
+@pytest.mark.parametrize("field", ["content", "reasoning"])
+async def test_scanner_error_fails_closed_without_leaking(monkeypatch, caplog, field):
     from guardrail_core.scanning import Scanner, ScanResult
 
     class BrokenScanner(Scanner):
         def scan(self, prompt: str, output: str) -> ScanResult:
-            raise RuntimeError("private-model-text")
+            if output == "private-model-text":
+                raise RuntimeError("private-model-text")
+            return ScanResult(output, True, 1.0)
 
     monkeypatch.setattr(
         GuardrailPolicyConfig, "build_scanners", lambda self: (BrokenScanner(),)
@@ -403,8 +474,10 @@ async def test_scanner_error_fails_closed_without_leaking(monkeypatch, caplog):
         "guardrail_core.buffered.build_scanner",
         lambda *args, **kwargs: BrokenScanner(),
     )
+    document = json.loads(chat_body("safe content"))
+    document["choices"][0]["message"][field] = "private-model-text"
     async with processor(make_policy()) as stub:
-        _, result = await exchange(stub, chat_body("private-model-text"))
+        _, result = await exchange(stub, json.dumps(document).encode())
     assert result.immediate_response.status.code == 502
     assert "private-model-text" not in str(result)
     assert "private-model-text" not in caplog.text
