@@ -16,6 +16,7 @@ import os
 import shutil
 from contextlib import asynccontextmanager, suppress
 from email.parser import BytesHeaderParser
+from http import HTTPStatus
 from http.client import HTTPConnection, IncompleteRead
 from pathlib import Path
 from string import Template
@@ -54,6 +55,7 @@ async def running_envoy_proxy(
     chunks,
     *,
     content_type="text/event-stream",
+    upstream_status=200,
     body_gate=None,
     next_chunk_gate=None,
     eof_gate=None,
@@ -72,7 +74,7 @@ async def running_envoy_proxy(
             )
             await reader.readexactly(int(request_headers.get("content-length", "0")))
             writer.write(
-                b"HTTP/1.1 200 OK\r\n"
+                f"HTTP/1.1 {upstream_status} {HTTPStatus(upstream_status).phrase}\r\n".encode()
                 + f"Content-Type: {content_type}\r\n".encode()
                 + b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
             )
@@ -303,6 +305,22 @@ async def test_real_envoy_error_before_headers_is_fixed_502(
         status, _, received, complete = await asyncio.to_thread(get_response, port)
     assert status == 502 and complete
     assert received == b"Unsupported guardrail response."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upstream_status", [401, 429, 500])
+async def test_characterizes_envoy_streaming_upstream_json_error_replacement(
+    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status
+):
+    body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
+    async with running_envoy_proxy(
+        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), [body],
+        content_type="application/json", upstream_status=upstream_status,
+    ) as (port, _):
+        status, _, received, complete = await asyncio.to_thread(get_response, port)
+    assert status == 502 and complete
+    assert received == b"Unsupported guardrail response."
+    assert b"upstream-error-detail" not in received
 
 
 @pytest.mark.asyncio
