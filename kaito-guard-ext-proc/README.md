@@ -265,7 +265,12 @@ the stream is rejected without emitting a terminal event or `[DONE]`.
 Receiving `[DONE]` alone never flushes held-back text. The caller must wait for
 normal upstream EOF before calling `finish()` and use `cancel()` on failure.
 Choice-level `logprobs` and the vLLM extensions `stop_reason` and `token_ids`
-may be omitted or `null` and are never forwarded; non-null values are rejected.
+may be omitted or `null` and are never forwarded. A non-negative integer
+`stop_reason` (including zero) is also accepted on a terminal chunk with a valid,
+non-null `finish_reason`, and is dropped from rebuilt output. This supports
+vLLM token-ID stop reasons such as Gemma's `stop_reason: 106`. Booleans, strings,
+floats, negative values, and non-null `stop_reason` on non-terminal chunks
+are rejected. Non-null `logprobs` and `token_ids` remain unsupported.
 Usage and non-allowlisted top-level metadata
 are not forwarded. `tool_calls`,
 `function_call`, `refusal`, other non-text delta fields, and unsupported choice

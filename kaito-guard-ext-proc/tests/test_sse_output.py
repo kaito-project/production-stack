@@ -81,35 +81,70 @@ def test_long_response_emits_redacted_sse_before_eof():
     assert final.count(DONE) == 1
 
 
-def test_vllm_terminal_chunk_drops_null_extensions():
+@pytest.mark.parametrize("stop_reason", [None, 0, 106])
+def test_vllm_terminal_chunk_drops_supported_extensions(stop_reason):
     # Text-only terminal shape from vLLM v0.30.0 chat_completion/serving.py.
     terminal = build_sse_data_chunk({
         **RESPONSE_METADATA,
         "choices": [{
             "index": 0, "delta": {}, "logprobs": None, "finish_reason": "stop",
-            "stop_reason": None, "token_ids": None,
+            "stop_reason": stop_reason, "token_ids": None,
         }],
     }).encode()
     stream = GuardrailStream.from_policy(make_policy("redact"), sse_output=True)
     result = stream.feed(make_content_event("secret") + terminal + DONE)
-    wire = "".join(result.chunks + stream.finish().chunks).encode()
+    assert result.chunks == ()
+    wire = "".join(stream.finish().chunks).encode()
     assert extract_stream_text(wire) == "[REDACTED]"
     assert parse_sse_payloads(wire)[-1] == {
         **RESPONSE_METADATA,
         "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
     }
-    assert wire.endswith(DONE)
+    assert wire.endswith(DONE) and wire.count(DONE) == 1
 
 
-@pytest.mark.parametrize("extra", [{"stop_reason": 0}, {"token_ids": []}, {"unknown": None}])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"stop_reason": -1},
+        {"stop_reason": True},
+        {"stop_reason": False},
+        {"stop_reason": "106"},
+        {"stop_reason": 106.0},
+        {"stop_reason": []},
+        {"stop_reason": {}},
+        {"token_ids": []},
+        {"unknown": None},
+    ],
+)
 def test_unsupported_choice_extensions_fail_closed(extra):
     stream = GuardrailStream.from_policy(make_policy(), sse_output=True)
+    assert stream.feed(make_content_event("pending")).chunks == ()
     with pytest.raises(GuardrailStreamError):
         stream.feed(build_sse_data_chunk({
             **RESPONSE_METADATA,
             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop", **extra}],
         }).encode())
     assert stream.closed
+
+
+@pytest.mark.parametrize("finish_fields", [{}, {"finish_reason": None}])
+def test_stop_reason_on_non_terminal_chunk_fails_closed(finish_fields):
+    stream = GuardrailStream.from_policy(make_policy("redact"), sse_output=True)
+    assert stream.feed(make_content_event("secret")).chunks == ()
+    with pytest.raises(GuardrailStreamError):
+        stream.feed(build_sse_data_chunk({
+            **RESPONSE_METADATA,
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "stop_reason": 106,
+                **finish_fields,
+            }],
+        }).encode() + DONE)
+    assert stream.closed
+    with pytest.raises(RuntimeError, match="closed"):
+        stream.finish()
 
 
 def test_block_at_eof_discards_sse_text_finish_and_done():
