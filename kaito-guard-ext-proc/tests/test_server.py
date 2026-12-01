@@ -255,40 +255,6 @@ async def test_process_preserves_original_bytes_for_optional_safe_reasoning(reas
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["block", "redact"])
-@pytest.mark.parametrize(
-    "field, value",
-    [
-        ("reasoning_content", "secret"),
-        ("tool_calls", [{"function": {"name": "example", "arguments": "secret"}}]),
-        ("function_call", {"name": "example", "arguments": "secret"}),
-        ("refusal", "secret"),
-        ("extension_text", "secret"),
-    ],
-)
-async def test_characterizes_buffered_unscanned_fields(action, field, value):
-    document = json.loads(chat_body("secret" if action == "redact" else "safe content"))
-    document["choices"][0]["message"][field] = value
-    body = json.dumps(document, indent=2).encode() + b"\n"
-    async with processor(make_policy(action=action)) as stub:
-        _, result = await exchange(stub, body)
-    if action == "redact":
-        document["choices"][0]["message"]["content"] = "[REDACTED]"
-        assert json.loads(result.response_body.response.body_mutation.body) == document
-    else:
-        assert result == pb.ProcessingResponse(response_body=pb.BodyResponse())
-
-
-@pytest.mark.asyncio
-async def test_characterizes_buffered_fields_are_not_concatenated():
-    document = json.loads(chat_body("se"))
-    document["choices"][0]["message"]["reasoning"] = "cret"
-    async with processor(make_policy()) as stub:
-        _, result = await exchange(stub, json.dumps(document).encode())
-    assert result == pb.ProcessingResponse(response_body=pb.BodyResponse())
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("choice_index", [0, 1])
 async def test_reasoning_blocks_whole_response_after_content_redaction(choice_index):
     policy = make_policy(
@@ -307,6 +273,15 @@ async def test_reasoning_blocks_whole_response_after_content_redaction(choice_in
     assert result.immediate_response.details == "guardrail_blocked"
     assert b"original-prefix" not in result.SerializeToString()
     assert b"forbidden reasoning" not in result.SerializeToString()
+
+
+@pytest.mark.asyncio
+async def test_characterizes_buffered_fields_are_not_concatenated():
+    document = json.loads(chat_body("se"))
+    document["choices"][0]["message"]["reasoning"] = "cret"
+    async with processor(make_policy()) as stub:
+        _, result = await exchange(stub, json.dumps(document).encode())
+    assert result == pb.ProcessingResponse(response_body=pb.BodyResponse())
 
 
 @pytest.mark.asyncio

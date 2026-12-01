@@ -34,6 +34,16 @@ These are work priorities, not vulnerability severities.
 Dispositions are **fix**, **retain and document**, or **team decision required**.
 No new runtime fix is authorized by this audit.
 
+## Accepted contracts (separate fix PRs)
+
+These contracts supersede four observations in the [archived audit at 98ba0ae](https://github.com/xiaoqi-7/production-stack/blob/98ba0aee0a12fd25d01e46566aa4b33c6abe97f5/kaito-guard-ext-proc/COMPATIBILITY.md). They describe the combined fixes, not the unmodified baseline. The regression tests belong to their respective fix PRs; this audit no longer asserts the superseded behavior.
+
+| ID | Accepted contract and intentional boundary | Wire regression |
+|---|---|---|
+| B2 | Buffered `content`, `reasoning`, `reasoning_content`, and `refusal` strings are scanned. Non-null tools (including `tool_calls: []`) and unknown message fields reject the whole response with 502; buffered tools are **not supported**. Null optional fields remain compatible. | [PR 304](https://github.com/kaito-project/production-stack/pull/304): `test_envoy_rejects_unsupported_message_without_partial_body`, plus block/redact cases. |
+| E1/E2 | Both modes preserve upstream HTTP 4xx/5xx status, raw error body and end-to-end headers. **Error bodies are not scanned.** The 404 case replays the proposal's `model_not_found` envelope, not a production capture. | [PR 305](https://github.com/kaito-project/production-stack/pull/305): `test_envoy_preserves_upstream_http_error` in both HTTP suites; 401/404/429/500 with authentication, source or retry headers. |
+| E3 | A data event named `error` or a non-null top-level JSON `error` aborts the stream without flushing pending output or emitting finish/DONE. Normal usage metadata is still accepted. | [PR 303](https://github.com/kaito-project/production-stack/pull/303): `test_real_envoy_rejects_sse_without_releasing_pending_body` and adapter error/usage controls. |
+
 ## Priority findings and open decisions
 
 Every expected behavior marked **TBD** is intentionally unresolved.
@@ -42,14 +52,10 @@ All listed reproductions passed in the runs recorded below.
 | ID / priority | Current input and reproduced outcome | Expected behavior / disposition | Evidence: baseline code and exact test | Impact on supported deployments |
 |---|---|---|---|---|
 | B1 / P1 | Buffered `content` and string `reasoning` are scanned independently. Either can be redacted; a reasoning hit in the first/later choice blocks the entire response even after content redaction. Missing/null reasoning is preserved. | Retain and document the existing supported behavior. | [Body scanning][body]; [`test_process_redacts_each_choice_preserving_other_fields`](tests/test_server.py), [`test_reasoning_blocks_whole_response_after_content_redaction`](tests/test_server.py), [`test_process_preserves_original_bytes_for_optional_safe_reasoning`](tests/test_server.py). | Covers the previously reported Gemma field shape; no new model invocation in this audit. |
-| B2 / P1 | With string content, `reasoning_content`, `tool_calls`, `function_call`, `refusal`, and an arbitrary `extension_text` survive unscanned. Synthetic `secret` remains under both block and redact policies, including when content is redacted. | **TBD; team decision required.** Define supported text-bearing fields and scan, omit, or reject each one. Do not silently call the whole JSON protected. | [Field selection][fields]; [`test_characterizes_buffered_unscanned_fields`](tests/test_server.py), 10 cases. | Actual field emission in supported deployments is unconfirmed. Demonstrated coverage boundary, not a confirmed new deployment leak. |
 | B3 / P2 | `content="se"` and `reasoning="cret"` pass a policy banning `secret`: fields are not concatenated. | **TBD; team decision required** on whether independent-field scanning is sufficient. No cross-field guarantee today. | [Independent scans][fields]; [`test_characterizes_buffered_fields_are_not_concatenated`](tests/test_server.py). | No real cross-field sample evaluated. |
 | S1 / P1 | Terminal `finish_reason="stop", stop_reason="END"` rejects and discards pending text. Integer 0/106 and null are accepted and omitted. Nonterminal non-null values still reject. | **TBD; team decision required**, with a narrow fix candidate for terminal stop strings if included in the supported vLLM contract. Preserve terminal validation and scan-before-release. | [Stop metadata validation][choice]; [`test_characterizes_string_stop_reason_rejection`](tests/test_sse_output.py), [`test_vllm_terminal_chunk_drops_supported_extensions`](tests/test_sse_output.py), [`test_stop_reason_on_non_terminal_chunk_fails_closed`](tests/test_sse_output.py). | Integer Gemma case already fixed. Stop-string emission on supported deployments remains unconfirmed. |
 | S2 / P1 | SSE delta `reasoning`, `reasoning_content`, `tool_calls`, `function_call`, `refusal`, and `audio`: omission accepts; explicit null or a value rejects. No pending tail is flushed after rejection. | **TBD; team decision required.** Separate text needing inspection from empty/auxiliary values; do not blindly forward unknown deltas. | [Delta allowlist][delta]; [`test_characterizes_sse_delta_field_presence`](tests/test_sse_output.py), 18 cases. | Independent reasoning fields may differ from the earlier Gemma sample, whose text arrived in `delta.content`. Fresh supported-model samples are needed. |
 | S3 / P1 | Unknown choice field `weight_versions`: omission accepts; null and `[]` reject. The generic unknown-field rejection is not limited to this example. | **TBD; team decision required** on auxiliary metadata handling. Do not infer safety for arbitrary future fields. | [Choice allowlist][choice]; [`test_characterizes_sse_choice_metadata_presence`](tests/test_sse_output.py), [`test_unsupported_choice_extensions_fail_closed`](tests/test_sse_output.py). | Conditional: affects a deployment only if the field is serialized. Schema presence alone does not establish wire behavior. |
-| E1 / P1 | Real Envoy, buffered mode: upstream 401/429/500 with `application/json` and `{"error":...}` becomes complete HTTP 502 with `Guardrail response processing failed.` Original error text, the supplied 401 `WWW-Authenticate`, and 429/500 `Retry-After` are not returned. | **TBD; team decision required** on status, safe error-body handling, and error-header preservation. No error pass-through change here. | [Headers/body processing][buffered-http]; [`test_characterizes_envoy_buffered_upstream_error_replacement`](tests/test_envoy.py), 3 cases, including delta-seconds and HTTP-date retry values. | Status/body/header behavior confirmed using a synthetic upstream. Real authentication/rate-limit failure samples remain unverified. |
-| E2 / P1 | Real Envoy, streaming mode: the same upstream JSON errors become complete HTTP 502 with `Unsupported guardrail response.` They are rejected at the content-type check; supplied authentication/retry headers are also absent downstream. | **TBD; team decision required**, separately from malformed SSE after headers. This test does not characterize every possible upstream error format. | [Streaming header checks][stream-http]; [`test_characterizes_envoy_streaming_upstream_json_error_replacement`](tests/test_envoy_sse.py), 3 cases with the same error headers as E1. | Same evidence limit as E1. No claim that every non-2xx response follows this path. |
-| E3 / P1 | HTTP 200 SSE: after an initial text choice, an in-band JSON `error` object without `choices` (with or without `event: error`) followed by `[DONE]` and normal EOF produces only the text and one `[DONE]`. The downstream HTTP response completes, indistinguishable from the usage-only control. Without `[DONE]`, the error control aborts after committed headers and the short pending text is discarded. | **TBD; team decision required** on distinguishing provider errors from optional metadata and signaling failure without exposing provider error text. | [SSE consumption][consume], [completion][completion]; [`test_characterizes_envoy_in_band_sse_error`](tests/test_envoy_sse.py), 4 wire cases. | Confirmed with real Envoy and a synthetic upstream only. Whether supported models emit either error sequence is unknown. |
 
 For S1/S3, the separately pinned
 [vLLM schema at `fa751295eef1d9c7c399dd3c1e4c0c47dfc3f795`](https://github.com/vllm-project/vllm/blob/fa751295eef1d9c7c399dd3c1e4c0c47dfc3f795/vllm/entrypoints/openai/chat_completion/protocol.py#L195)
@@ -79,58 +85,9 @@ synthetic tests.
 | L12 / P1 | No policy logs a warning and forwards without scanning. The Envoy adapter does not capture the request prompt; scanners receive an empty prompt. | Retain and document explicit output-only operation. **Team decision required** before claiming prompt-dependent detection or making no-policy startup an error. | [Initialization/pass-through][initialization], [buffered scan arguments][fields], [stream construction][stream-http]; [`test_unconfigured_policy_is_explicitly_disabled`](tests/test_server.py), [`test_process_delegates_each_choice_and_field_to_core_policy_scanning`](tests/test_server.py), [`test_header_responses_do_not_override_configured_mode`](tests/test_sse_process.py). Prompt-dependent detection effectiveness is not tested. |
 | L13 / P1 | After headers commit, a block/error can leave HTTP 200 with incomplete SSE, not a replacement 403/502. Pending text is discarded; previously delivered text cannot be recalled. | Retain and document the HTTP lifecycle boundary. Clients must check stream completion rather than status alone. | [Streaming errors][stream-http]; [`test_real_envoy_rejects_sse_without_releasing_pending_body`](tests/test_envoy_sse.py), [`test_real_envoy_error_after_headers_before_any_body_aborts`](tests/test_envoy_sse.py). |
 
-## Reproduction and recorded results
+## Reproduction
 
-Run from this package directory in an environment installed using the existing
-README instructions. The audit used `venv/bin/python` as `python` below.
-
-```sh
-python -m pytest -q \
-  tests/test_server.py tests/test_sse_output.py \
-  tests/test_sse_process.py tests/test_guardrail_stream.py
-# 224 passed
-
-python -m pytest -q \
-  tests/test_policy_stream.py tests/test_shared_streaming.py tests/test_cli.py
-# 133 passed
-
-ENVOY_BINARY=/absolute/path/to/verified/envoy python -m pytest -q \
-  tests/test_envoy.py tests/test_envoy_sse.py
-# Includes the four E3 cases added after the initial audit.
-```
-
-Initial total: **384 passed**, including **45 new characterization cases**.
-The initial runs were recorded at audit commit
-`912ab62c9a875f8a85c45c5973b3a291ba6585ef`. The error-header supplement extends
-the existing six error cases without adding test cases; both Envoy suites were
-rerun with **27 passed**, while the unchanged Python-only suites were not rerun.
-For the in-band error supplement, select `-k characterizes_envoy_in_band_sse_error`
-in the real Envoy streaming suite (**4 passed**; 49 characterization cases overall).
-To reproduce an individual finding, select its linked test with
-`python -m pytest -q tests/<file>.py::<test_name>`; use `ENVOY_BINARY` for wire
-tests. Parameterized cases contain the exact synthetic inputs in source.
-Existing CI already discovers these additions and runs both Envoy suites.
-
-The HTTP error evidence is from real Envoy and a controlled local upstream,
-not a live model or a deployed gateway cluster. No runtime behavior changed.
-Tests covering an existing restriction do not make that restriction a product
-requirement.
-
-### Error-header supplement
-
-Both named E1/E2 tests now inject the following headers into the actual upstream
-HTTP response and inspect the downstream headers:
-
-| Upstream status | Supplied header | Observed downstream header |
-|---|---|---|
-| 401 | `WWW-Authenticate: Bearer realm="test"` | Absent |
-| 429 | `Retry-After: 60` | Absent |
-| 500 | `Retry-After: Wed, 01 Jan 2031 00:00:00 GMT` | Absent |
-
-These characterize header loss when a JSON error is replaced, not all Envoy
-local-reply configurations or all error formats. Whether the adapter should
-preserve these values remains a product decision; no retries or runtime
-header-preservation behavior are introduced.
+Run `ENVOY_BINARY=/absolute/path/to/verified/envoy python -m pytest -q` from this package directory on the combined tree. The original 384-test count and intermediate header/error-event runs refer only to the [historical audit revision](https://github.com/xiaoqi-7/production-stack/tree/98ba0aee0a12fd25d01e46566aa4b33c6abe97f5). Their assertions that extra fields passed through, errors became 502, or SSE errors completed normally are not current expectations.
 
 ### Real-model sampling record
 
@@ -161,7 +118,7 @@ or that a newly identified case affects a particular live model.
    Capture sanitized direct and guarded JSON/SSE samples, recording model/server
    versions, request options, response headers, all chunks and terminal ordering.
    Do not commit credentials, authorization headers or private model text.
-2. Resolve B2/B3/S1/S2/S3/E1/E2/E3 and the prompt-dependent part of L12. Record the
+2. Resolve B3/S1/S2/S3 and the prompt-dependent part of L12. Record the
    approved expected behavior and deployment impact. Reclassify each as **fix**
    or **retain and document**; unresolved entries stay **team decision required**.
 3. Implement approved changes in small follow-up PRs, updating characterization

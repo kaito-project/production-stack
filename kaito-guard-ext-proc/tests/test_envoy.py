@@ -18,7 +18,6 @@ import json
 import os
 import shutil
 from contextlib import asynccontextmanager
-from http import HTTPStatus
 from http.client import HTTPConnection
 
 import grpc
@@ -165,20 +164,13 @@ async def wait_for_listener(port, process):
 
 
 @asynccontextmanager
-async def proxy(
-    binary, tmp_path, unused_tcp_port_factory, policy, body, *,
-    upstream_status=200, upstream_headers=(),
-):
+async def proxy(binary, tmp_path, unused_tcp_port_factory, policy, body):
     async def upstream(reader, writer):
         try:
             await reader.readuntil(b"\r\n\r\n")
             writer.write(
-                f"HTTP/1.1 {upstream_status} {HTTPStatus(upstream_status).phrase}\r\n".encode()
-                + b"Content-Type: application/json\r\n"
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                 + f"Content-Length: {len(body)}\r\n".encode()
-                + b"".join(
-                    f"{key}: {value}\r\n".encode() for key, value in upstream_headers
-                )
                 + b"ETag: original-body\r\nConnection: close\r\n\r\n"
                 + body[: len(body) // 2]
             )
@@ -272,31 +264,6 @@ async def test_envoy_malformed_json_returns_generic_502(
         status, _, received = await asyncio.to_thread(get_response, port)
     assert status == 502
     assert received == b"Guardrail response processing failed."
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "upstream_status, upstream_headers",
-    [
-        (401, (("www-authenticate", 'Bearer realm="test"'),)),
-        (429, (("retry-after", "60"),)),
-        (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
-    ],
-)
-async def test_characterizes_envoy_buffered_upstream_error_replacement(
-    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
-):
-    body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
-    async with proxy(
-        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), body,
-        upstream_status=upstream_status, upstream_headers=upstream_headers,
-    ) as port:
-        status, headers, received = await asyncio.to_thread(get_response, port)
-    assert status == 502
-    assert received == b"Guardrail response processing failed."
-    assert b"upstream-error-detail" not in received
-    assert headers.get_all("retry-after") is None
-    assert headers.get_all("www-authenticate") is None
 
 
 @pytest.mark.asyncio
