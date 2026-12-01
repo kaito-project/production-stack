@@ -270,6 +270,20 @@ async def test_unsupported_message_field_rejects_entire_body(field, value):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unsupported_index", [0, 1])
+async def test_invalid_message_precedes_policy_block(unsupported_index, monkeypatch):
+    document = json.loads(chat_body("secret", "secret"))
+    document["choices"][unsupported_index]["message"]["tool_calls"] = []
+    scan = Mock(wraps=scan_policy_output)
+    monkeypatch.setattr("ext_proc.server.scan_policy_output", scan)
+    async with processor(make_policy()) as stub:
+        _, result = await exchange(stub, json.dumps(document).encode())
+    assert result.immediate_response.status.code == 502
+    assert result.immediate_response.body == b"Guardrail response processing failed."
+    scan.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_null_message_extensions_preserve_original_bytes():
     document = json.loads(chat_body("safe reply"))
     document["choices"][0]["message"].update(

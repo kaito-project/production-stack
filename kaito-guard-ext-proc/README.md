@@ -141,7 +141,9 @@ the processor does not maintain per-RPC sequencing state.
   metadata is `role: "assistant"`. Non-null `tool_calls`, `function_call`, and
   unknown message fields reject the whole response with HTTP 502, even when
   empty or accompanied by text. Tool arguments are never rewritten. Missing or
-  null optional fields are preserved. This allowlist applies to `message`, not
+  null optional fields are preserved. All choices are validated before any
+  policy scan: invalid structure takes precedence over a policy block (502, not 403).
+  This allowlist applies to `message`, not
   to choice-level or top-level metadata.
 - Core executes scanners in configured order, respecting per-scanner action overrides.
   A blocker hit rejects the entire response with HTTP 403 and `blockMessage`,

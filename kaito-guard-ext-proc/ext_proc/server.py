@@ -109,7 +109,6 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
         choices = document.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ValueError("Expected non-empty choices")
-        body_changed = False
         for choice in choices:
             if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
                 raise ValueError("Expected a choice message")
@@ -121,6 +120,10 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                     continue
                 if field not in _BUFFERED_TEXT_FIELDS or not isinstance(value, str):
                     raise ValueError("Unsupported buffered message field")
+
+        body_changed = False
+        for choice in choices:
+            message = choice["message"]
             for field in _BUFFERED_TEXT_FIELDS:
                 original_text = message.get(field)
                 if original_text is None:
