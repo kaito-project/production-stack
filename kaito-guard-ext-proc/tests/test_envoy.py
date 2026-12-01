@@ -267,6 +267,22 @@ async def test_envoy_malformed_json_returns_generic_502(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{"tool_calls": []}, {"extension_text": "private extension"}])
+async def test_envoy_rejects_unsupported_message_without_partial_body(
+    envoy_binary, tmp_path, unused_tcp_port_factory, extra
+):
+    document = json.loads(chat_body("private prefix with secret", "safe reply"))
+    document["choices"][1]["message"].update(extra)
+    async with proxy(
+        envoy_binary, tmp_path, unused_tcp_port_factory,
+        make_policy(action="redact"), json.dumps(document).encode(),
+    ) as port:
+        status, _, received = await asyncio.to_thread(get_response, port)
+    assert status == 502
+    assert received == b"Guardrail response processing failed."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("blocked_field", ["content", "reasoning", "reasoning_content", "refusal"])
 async def test_envoy_block_returns_403_without_original_body_bytes(
     envoy_binary, tmp_path, unused_tcp_port_factory, blocked_field
