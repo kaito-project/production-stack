@@ -276,34 +276,6 @@ async def test_envoy_malformed_json_returns_generic_502(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "upstream_status, upstream_headers",
-    [
-        (401, (("www-authenticate", 'Bearer realm="test"'),)),
-        (429, (("retry-after", "60"),)),
-        (404, (("x-kaito-error-source", "gateway"),)),
-        (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
-    ],
-)
-async def test_envoy_preserves_upstream_http_error(
-    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
-):
-    body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
-    if upstream_status == 404:
-        body = (Path(__file__).parent / "fixtures/model_not_found.json").read_bytes()
-    async with proxy(
-        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), body,
-        upstream_status=upstream_status, upstream_headers=upstream_headers,
-    ) as port:
-        status, headers, received = await asyncio.to_thread(get_response, port)
-    assert status == upstream_status
-    assert received == body
-    assert headers["content-type"] == "application/json"
-    for key, value in upstream_headers:
-        assert headers.get_all(key) == [value]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("blocked_field", ["content", "reasoning"])
 async def test_envoy_block_returns_403_without_original_body_bytes(
     envoy_binary, tmp_path, unused_tcp_port_factory, blocked_field
@@ -351,3 +323,31 @@ async def test_envoy_redaction_replaces_body_and_content_length(
     assert b"secret" not in received
     assert "etag" not in headers
     assert headers.get_all("content-length") == [str(len(received))]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream_status, upstream_headers",
+    [
+        (401, (("www-authenticate", 'Bearer realm="test"'),)),
+        (429, (("retry-after", "60"),)),
+        (404, (("x-kaito-error-source", "gateway"),)),
+        (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
+    ],
+)
+async def test_envoy_preserves_upstream_http_error(
+    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
+):
+    body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
+    if upstream_status == 404:
+        body = (Path(__file__).parent / "fixtures/model_not_found.json").read_bytes()
+    async with proxy(
+        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), body,
+        upstream_status=upstream_status, upstream_headers=upstream_headers,
+    ) as port:
+        status, headers, received = await asyncio.to_thread(get_response, port)
+    assert status == upstream_status
+    assert received == body
+    assert headers["content-type"] == "application/json"
+    for key, value in upstream_headers:
+        assert headers.get_all(key) == [value]
