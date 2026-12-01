@@ -49,6 +49,7 @@ All listed reproductions passed in the runs recorded below.
 | S3 / P1 | Unknown choice field `weight_versions`: omission accepts; null and `[]` reject. The generic unknown-field rejection is not limited to this example. | **TBD; team decision required** on auxiliary metadata handling. Do not infer safety for arbitrary future fields. | [Choice allowlist][choice]; [`test_characterizes_sse_choice_metadata_presence`](tests/test_sse_output.py), [`test_unsupported_choice_extensions_fail_closed`](tests/test_sse_output.py). | Conditional: affects a deployment only if the field is serialized. Schema presence alone does not establish wire behavior. |
 | E1 / P1 | Real Envoy, buffered mode: upstream 401/429/500 with `application/json` and `{"error":...}` becomes complete HTTP 502 with `Guardrail response processing failed.` Original error text, the supplied 401 `WWW-Authenticate`, and 429/500 `Retry-After` are not returned. | **TBD; team decision required** on status, safe error-body handling, and error-header preservation. No error pass-through change here. | [Headers/body processing][buffered-http]; [`test_characterizes_envoy_buffered_upstream_error_replacement`](tests/test_envoy.py), 3 cases, including delta-seconds and HTTP-date retry values. | Status/body/header behavior confirmed using a synthetic upstream. Real authentication/rate-limit failure samples remain unverified. |
 | E2 / P1 | Real Envoy, streaming mode: the same upstream JSON errors become complete HTTP 502 with `Unsupported guardrail response.` They are rejected at the content-type check; supplied authentication/retry headers are also absent downstream. | **TBD; team decision required**, separately from malformed SSE after headers. This test does not characterize every possible upstream error format. | [Streaming header checks][stream-http]; [`test_characterizes_envoy_streaming_upstream_json_error_replacement`](tests/test_envoy_sse.py), 3 cases with the same error headers as E1. | Same evidence limit as E1. No claim that every non-2xx response follows this path. |
+| E3 / P1 | HTTP 200 SSE: after an initial text choice, an in-band JSON `error` object without `choices` (with or without `event: error`) followed by `[DONE]` and normal EOF produces only the text and one `[DONE]`. The downstream HTTP response completes, indistinguishable from the usage-only control. Without `[DONE]`, the error control aborts after committed headers and the short pending text is discarded. | **TBD; team decision required** on distinguishing provider errors from optional metadata and signaling failure without exposing provider error text. | [SSE consumption][consume], [completion][completion]; [`test_characterizes_envoy_in_band_sse_error`](tests/test_envoy_sse.py), 4 wire cases. | Confirmed with real Envoy and a synthetic upstream only. Whether supported models emit either error sequence is unknown. |
 
 For S1/S3, the separately pinned
 [vLLM schema at `fa751295eef1d9c7c399dd3c1e4c0c47dfc3f795`](https://github.com/vllm-project/vllm/blob/fa751295eef1d9c7c399dd3c1e4c0c47dfc3f795/vllm/entrypoints/openai/chat_completion/protocol.py#L195)
@@ -95,14 +96,16 @@ python -m pytest -q \
 
 ENVOY_BINARY=/absolute/path/to/verified/envoy python -m pytest -q \
   tests/test_envoy.py tests/test_envoy_sse.py
-# 27 passed; no Envoy tests skipped
+# Includes the four E3 cases added after the initial audit.
 ```
 
-Total: **384 passed**, including **45 new characterization cases**.
+Initial total: **384 passed**, including **45 new characterization cases**.
 The initial runs were recorded at audit commit
 `912ab62c9a875f8a85c45c5973b3a291ba6585ef`. The error-header supplement extends
 the existing six error cases without adding test cases; both Envoy suites were
 rerun with **27 passed**, while the unchanged Python-only suites were not rerun.
+For the in-band error supplement, select `-k characterizes_envoy_in_band_sse_error`
+in the real Envoy streaming suite (**4 passed**; 49 characterization cases overall).
 To reproduce an individual finding, select its linked test with
 `python -m pytest -q tests/<file>.py::<test_name>`; use `ENVOY_BINARY` for wire
 tests. Parameterized cases contain the exact synthetic inputs in source.
@@ -158,7 +161,7 @@ or that a newly identified case affects a particular live model.
    Capture sanitized direct and guarded JSON/SSE samples, recording model/server
    versions, request options, response headers, all chunks and terminal ordering.
    Do not commit credentials, authorization headers or private model text.
-2. Resolve B2/B3/S1/S2/S3/E1/E2 and the prompt-dependent part of L12. Record the
+2. Resolve B2/B3/S1/S2/S3/E1/E2/E3 and the prompt-dependent part of L12. Record the
    approved expected behavior and deployment impact. Reclassify each as **fix**
    or **retain and document**; unresolved entries stay **team decision required**.
 3. Implement approved changes in small follow-up PRs, updating characterization
@@ -181,7 +184,7 @@ separately, reusing the finding IDs and approved matrix as acceptance criteria:
   mechanism; do not assume Envoy's ext_proc protocol/configuration is portable.
 - Map policy injection, response headers/body delivery, buffering/streaming,
   backpressure, EOF, cancellation, timeouts and fail-open/fail-closed behavior.
-- Run equivalent allow/redact/block/error cases, including B2/S1/S2/S3/E1/E2,
+- Run equivalent allow/redact/block/error cases, including B2/S1/S2/S3/E1/E2/E3,
   against a real agentgateway process. Record unsupported cases explicitly.
 - Report integration changes, deployment implications, and remaining gaps.
   Do not claim compatibility solely because the same model endpoint is reachable.

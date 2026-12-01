@@ -209,6 +209,45 @@ async def test_real_envoy_allows_clean_sse(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "event, send_done",
+    [
+        (b'data: {"error":{"message":"upstream failure"}}\n\n', True),
+        (b'event: error\ndata: {"error":{"message":"upstream failure"}}\n\n', True),
+        (b'data: {"error":{"message":"upstream failure"}}\n\n', False),
+        (b'data: {"choices":[],"usage":{"total_tokens":1}}\n\n', True),
+    ],
+    ids=["error-done", "named-error-done", "error-no-done", "usage-done"],
+)
+async def test_characterizes_envoy_in_band_sse_error(
+    envoy_binary, tmp_path, unused_tcp_port_factory, event, send_done
+):
+    chunks = [make_content_event("hello"), event]
+    if send_done:
+        chunks.append(DONE)
+    body_gate = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    async with running_envoy_proxy(
+        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(),
+        chunks, body_gate=body_gate,
+    ) as (port, _):
+        status, _, received, complete = await asyncio.to_thread(
+            get_response, port, lambda _: loop.call_soon_threadsafe(body_gate.set)
+        )
+    assert status == 200
+    assert complete == send_done
+    if send_done:
+        assert parse_sse_payloads(received) == [{
+            **RESPONSE_METADATA,
+            "choices": [{"index": 0, "delta": {"content": "hello"}, "finish_reason": None}],
+        }]
+        assert b"event: error" not in received
+        assert received.endswith(DONE) and received.count(DONE) == 1
+    else:
+        assert received == b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "chunks",
     [
         [make_content_event("se"), make_content_event("cret"), DONE],
