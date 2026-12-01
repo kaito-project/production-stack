@@ -36,7 +36,7 @@ No new runtime fix is authorized by this audit.
 
 ## Accepted contracts (separate fix PRs)
 
-These contracts supersede four observations in the [archived audit at 98ba0ae](https://github.com/xiaoqi-7/production-stack/blob/98ba0aee0a12fd25d01e46566aa4b33c6abe97f5/kaito-guard-ext-proc/COMPATIBILITY.md). They describe the combined fixes, not the unmodified baseline. The regression tests belong to their respective fix PRs; this audit no longer asserts the superseded behavior.
+These contracts supersede four observations in the [archived audit](https://github.com/xiaoqi-7/production-stack/blob/98ba0aee0a12fd25d01e46566aa4b33c6abe97f5/kaito-guard-ext-proc/COMPATIBILITY.md). They describe the combined fixes, not the unmodified baseline. The regression tests belong to their respective fix PRs; this audit no longer asserts the superseded behavior.
 
 | ID | Accepted contract and intentional boundary | Wire regression |
 |---|---|---|
