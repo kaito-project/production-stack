@@ -1,0 +1,25 @@
+config:
+  adminAddr: 127.0.0.1:0
+  statsAddr: 127.0.0.1:0
+  readinessAddr: 127.0.0.1:0
+gateways:
+  poc:
+    port: $listener
+    bindAddress: 127.0.0.1
+routes:
+- gateways: [poc]
+  matches:
+  - path:
+      exact: /v1/chat/completions
+  policies:
+    extProc:
+      host: 127.0.0.1:$processor
+      failureMode: failClosed
+      processingOptions:
+        requestHeaderMode: skip
+        requestBodyMode: none
+        responseHeaderMode: send
+        responseBodyMode: $mode
+        allowModeOverride: false
+  backends:
+  - host: 127.0.0.1:$upstream
