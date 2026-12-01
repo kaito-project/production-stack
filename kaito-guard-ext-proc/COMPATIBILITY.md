@@ -97,8 +97,8 @@ synthetic tests.
 
 ## Reproduction
 
-Combined run on upstream `8001979` with PR 303 `6962623`, PR 304 `74b546e`,
-PR 305 `c6d1087`, and audit `bfc45ff`: **443 passed, none skipped** with
+Combined run on upstream `b268d2a` with PR 303 `2c7a34a`, PR 304 `e472f92`,
+PR 305 `da050d9`, and audit `02bd671`: **446 passed, none skipped** with
 checksum-verified Envoy 1.36.11. The four revisions merged locally without
 conflict; no live model was involved.
 
