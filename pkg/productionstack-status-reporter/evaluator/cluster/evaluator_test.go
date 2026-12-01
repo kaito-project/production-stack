@@ -202,8 +202,6 @@ func TestLocalCSIDriver(t *testing.T) {
 		}
 	})
 	t.Run("node pod whose Node is gone is ignored", func(t *testing.T) {
-		// Deleting a Node leaves the pod that never ran on it until the pod
-		// garbage collector removes it.
 		orphan := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "csi-node-d", Labels: nodeLabels},
 			Spec:       corev1.PodSpec{NodeName: "fake-deleted"},

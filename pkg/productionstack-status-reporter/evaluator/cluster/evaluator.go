@@ -135,10 +135,7 @@ const fakeNodeLabel = "kaito.sh/fake-node"
 
 // localCSINodeFinding probes the local CSI driver node DaemonSet: any of its
 // pods that is not Ready flags clusterLocalCSINodeNotReady, except pods on
-// gpu-node-mocker nodes and pods whose Node no longer exists. A pod on a Node
-// that registered less than NodeProvisioningGracePeriod ago is still waiting
-// for its node (see kube.DaemonSetPodUnavailable). A missing DaemonSet is not
-// reported (see Evaluate).
+// fake or deleted Nodes. A missing DaemonSet is not reported (see Evaluate).
 func (e *Evaluator) localCSINodeFinding(ctx context.Context) (evaluator.Finding, bool) {
 	ref := e.cfg.LocalCSIDriver
 	if ref.Namespace == "" || ref.NodeDaemonSet == "" {
@@ -161,9 +158,7 @@ func (e *Evaluator) localCSINodeFinding(ctx context.Context) (evaluator.Finding,
 		return node
 	}
 	u, notReady := kube.DaemonSetPodUnavailable(ctx, e.clientset, ref.Namespace, ref.NodeDaemonSet, kube.NodeFilter{
-		// A gpu-node-mocker node can never run the driver. Deleting a Node
-		// leaves its pods, which never run again, until the pod garbage
-		// collector removes them 40 to 60 seconds later.
+		// A deleted Node's pods never run again but linger until pod GC removes them.
 		Skip: func(name string) bool {
 			node := getNode(name)
 			if node == nil {

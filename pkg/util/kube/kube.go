@@ -46,20 +46,16 @@ type PodUnavailability struct {
 	// reported yet (see pendingCause). It is zero for a Deployment without
 	// pods, deferring to the caller's reason-level startup-grace timer.
 	Since time.Time
-	// AwaitingNode is true for a pod that has no node yet, typically because no
-	// node has room for it and one is being provisioned, and for a DaemonSet
-	// pod on a node that has only just registered (see DaemonSetPodUnavailable).
-	// Callers give such a pod a longer startup grace than one that is already
-	// on a node.
+	// AwaitingNode marks a pod still waiting for a node (unscheduled, or a
+	// DaemonSet pod on a new node); callers give it a longer startup grace.
 	AwaitingNode bool
 }
 
 // DeploymentPodUnavailable inspects the pods owned by a Deployment and reports
 // whether one is not serving, and why: its Pod Ready condition is False, or it
 // has no Ready condition at all because it is still Pending, typically
-// unschedulable while it waits for a node. Pods in a terminal phase are ignored
-// (see listLivePods). A Deployment with no live pods (scaled to zero, every
-// replica removed, or only evicted pods left), which would otherwise read as
+// unschedulable while it waits for a node. A Deployment with no live pods
+// (scaled to zero or every replica removed), which would otherwise read as
 // 0/0 = healthy and never surface, is unavailable too. A missing Deployment,
 // or one that cannot be read, is reported as available: callers check only the
 // readiness of a Deployment that exists. The kubelet only adds the Ready
@@ -90,15 +86,13 @@ func DeploymentPodUnavailable(ctx context.Context, cs kubernetes.Interface, name
 	return pickUnavailable(pods, NodeFilter{})
 }
 
-// NodeFilter tells DaemonSetPodUnavailable how to treat the node a pod runs
-// on. It is consulted only for pods that are not serving, so a lookup it makes
-// costs nothing while the DaemonSet is healthy. A nil func matches no node.
+// NodeFilter is asked only about pods that are not serving, so a lookup it
+// makes costs nothing while all pods serve. A nil func matches no node.
 type NodeFilter struct {
-	// Skip reports whether the pods on a node are ignored, e.g. a simulated
-	// node that can never run the DaemonSet, or a node that no longer exists.
+	// Skip ignores the pods on a node that can never run them.
 	Skip func(node string) bool
-	// IsNew reports whether a node registered so recently that a pod on it is
-	// still waiting for its node (see DaemonSetPodUnavailable).
+	// IsNew marks a pod as still waiting for its node: a DaemonSet pod that
+	// tolerates the not-ready taint lands on a new node before it can run.
 	IsNew func(node string) bool
 }
 
@@ -110,18 +104,8 @@ func (f NodeFilter) isNew(node string) bool {
 	return node != "" && f.IsNew != nil && f.IsNew(node)
 }
 
-// DaemonSetPodUnavailable probes a DaemonSet the same way
-// DeploymentPodUnavailable probes a Deployment, but per node: it reports a
-// DaemonSet pod that is not Ready (or still Pending), together with the node
-// it runs on. Pods on nodes that nodes.Skip matches are ignored, so a node
-// that can never run the DaemonSet does not flag it. A pod on a node that
-// nodes.IsNew matches is still waiting for its node: a DaemonSet pod that
-// tolerates a new node's not-ready taint, as the local CSI node pod does, is
-// scheduled to the node as soon as the node registers, before the node can
-// run it, so unlike a Deployment pod it never waits unscheduled for a new
-// node. Pods in a terminal phase are ignored (see listLivePods). A DaemonSet
-// with no live pods is not flagged: it may legitimately have no eligible node.
-// A missing DaemonSet, or a transient API error, reports nothing.
+// DaemonSetPodUnavailable is DeploymentPodUnavailable for a DaemonSet, naming
+// the pod's node. No live pods is fine: the DaemonSet may have no eligible node.
 func DaemonSetPodUnavailable(ctx context.Context, cs kubernetes.Interface, namespace, name string, nodes NodeFilter) (PodUnavailability, bool) {
 	ds, err := cs.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -134,11 +118,7 @@ func DaemonSetPodUnavailable(ctx context.Context, cs kubernetes.Interface, names
 	return pickUnavailable(pods, nodes)
 }
 
-// listLivePods lists the pods that selector matches, without the pods in a
-// terminal phase, Failed or Succeeded. A pod the kubelet evicted, or stopped
-// when its node shut down, never runs again but is kept until it is deleted,
-// while its controller runs a replacement. Counting it would flag its
-// component for as long as it is kept.
+// listLivePods drops terminal pods: an evicted pod lingers until it is deleted.
 func listLivePods(ctx context.Context, cs kubernetes.Interface, namespace string, selector *metav1.LabelSelector) ([]corev1.Pod, error) {
 	list, err := cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: metav1.FormatLabelSelector(selector),
@@ -155,12 +135,7 @@ func listLivePods(ctx context.Context, cs kubernetes.Interface, namespace string
 	return live, nil
 }
 
-// pickUnavailable returns the unavailable pod to report among pods, ignoring
-// the pods on nodes that nodes.Skip matches. A pod on a node that nodes.IsNew
-// matches counts as waiting for its node, like a pod that has no node yet. The
-// first pod that is failing on its node is reported; only when every
-// unavailable pod is still waiting for a node is the first of those reported,
-// so the longer startup grace of the wait never hides a pod that is failing.
+// pickUnavailable prefers a failing pod, so a waiting pod's longer grace never hides it.
 func pickUnavailable(pods []corev1.Pod, nodes NodeFilter) (PodUnavailability, bool) {
 	var waiting *PodUnavailability
 	for i := range pods {

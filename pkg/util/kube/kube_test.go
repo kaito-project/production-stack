@@ -101,9 +101,6 @@ func TestDaemonSetPodUnavailableMarksPodAwaitingNode(t *testing.T) {
 	}
 }
 
-// A DaemonSet pod that tolerates a new node's not-ready taint is scheduled to
-// the node as soon as it registers, so on a new node it is still waiting for
-// its node, while a pod failing on an older node is reported first.
 func TestDaemonSetPodUnavailableWaitsForNewNode(t *testing.T) {
 	starting := testPod("a-starting", "new", corev1.PodPending,
 		condition(corev1.PodReady, corev1.ConditionFalse, "ContainersNotReady", "", created))
@@ -121,8 +118,6 @@ func TestDaemonSetPodUnavailableWaitsForNewNode(t *testing.T) {
 	}
 }
 
-// The DaemonSet controller replaces a pod the kubelet evicted, so the evicted
-// pod must not flag the DaemonSet.
 func TestDaemonSetPodUnavailableIgnoresEvictedPod(t *testing.T) {
 	evicted := testPod("evicted", "n1", corev1.PodFailed,
 		condition(corev1.PodReady, corev1.ConditionFalse, "PodFailed", "", created))
@@ -131,9 +126,6 @@ func TestDaemonSetPodUnavailableIgnoresEvictedPod(t *testing.T) {
 	}
 }
 
-// A pod the kubelet evicted stays Failed until it is deleted, while a
-// replacement serves: it must not flag the Deployment. With only the evicted
-// pod left, nothing runs for the Deployment.
 func TestDeploymentPodUnavailableIgnoresEvictedPod(t *testing.T) {
 	evicted := testPod("a-evicted", "n1", corev1.PodFailed,
 		condition(corev1.PodReady, corev1.ConditionFalse, "PodFailed", "", created))
