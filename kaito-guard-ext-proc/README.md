@@ -13,8 +13,10 @@ Set `streaming=True` at startup to process single-choice text SSE responses inst
 In either mode, an upstream HTTP 4xx or 5xx is an error response, not a model
 completion. With a single valid `:status` in that range the processor finishes
 at response headers without inspecting or rewriting the error body. Envoy
-forwards the upstream status, body and end-to-end headers (including
-`WWW-Authenticate` and `Retry-After`); error bodies are **not scanned**.
+forwards the upstream status, body bytes and application headers (including
+`WWW-Authenticate` and `Retry-After`); error bodies are **not scanned**, even
+when their media type is `text/event-stream`. Envoy may reframe the message;
+the original `Content-Length` or transfer encoding is not guaranteed.
 This follows the [data-plane error contract](../docs/proposals/20260519-data-plane-error-handling.md).
 An HTTP 200 response does not take this path, even if its JSON contains `error`.
 
