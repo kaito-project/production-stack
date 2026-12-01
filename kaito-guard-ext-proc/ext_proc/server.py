@@ -45,6 +45,18 @@ def _header_value(key: str, value: bytes) -> base_pb2.HeaderValueOption:
     )
 
 
+def _is_upstream_http_error(headers: base_pb2.HeaderMap) -> bool:
+    statuses = [
+        h.raw_value or h.value.encode() for h in headers.headers if h.key == ":status"
+    ]
+    return (
+        len(statuses) == 1
+        and len(statuses[0]) == 3
+        and statuses[0].isdigit()
+        and b"400" <= statuses[0] <= b"599"
+    )
+
+
 def _build_sse_header_update() -> pb.ProcessingResponse:
     mutation = pb.HeaderMutation(
         remove_headers=[
@@ -184,6 +196,10 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                 )
                 continue
             if request_type == "response_headers":
+                if _is_upstream_http_error(request.response_headers.headers):
+                    # Clean ext_proc completion lets Envoy forward the original response.
+                    yield pb.ProcessingResponse(response_headers=pb.HeadersResponse())
+                    return
                 headers = {
                     header.key.lower(): (
                         header.raw_value.decode("latin-1")
@@ -296,6 +312,9 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                     )
                     continue
                 if request_type == "response_headers" and guardrail_stream is None:
+                    if _is_upstream_http_error(request.response_headers.headers):
+                        yield pb.ProcessingResponse(response_headers=pb.HeadersResponse())
+                        return
                     headers = {
                         header.key.lower(): (
                             header.raw_value.decode("latin-1")

@@ -10,6 +10,14 @@ service and listens on `[::]:9000`. With an injected policy, `Process` scans
 buffered OpenAI Chat Completions JSON responses through core's policy scanning API.
 Set `streaming=True` at startup to process single-choice text SSE responses instead.
 
+In either mode, an upstream HTTP 4xx or 5xx is an error response, not a model
+completion. With a single valid `:status` in that range the processor finishes
+at response headers without inspecting or rewriting the error body. Envoy
+forwards the upstream status, body and end-to-end headers (including
+`WWW-Authenticate` and `Retry-After`); error bodies are **not scanned**.
+This follows the [data-plane error contract](../docs/proposals/20260519-data-plane-error-handling.md).
+An HTTP 200 response does not take this path, even if its JSON contains `error`.
+
 With no arguments, the processor logs a warning and forwards responses without
 scanning. Pass `--policy PATH` to enable scanning. See the
 [local container example](#container).
