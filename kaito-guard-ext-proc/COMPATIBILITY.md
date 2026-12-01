@@ -47,8 +47,8 @@ All listed reproductions passed in the runs recorded below.
 | S1 / P1 | Terminal `finish_reason="stop", stop_reason="END"` rejects and discards pending text. Integer 0/106 and null are accepted and omitted. Nonterminal non-null values still reject. | **TBD; team decision required**, with a narrow fix candidate for terminal stop strings if included in the supported vLLM contract. Preserve terminal validation and scan-before-release. | [Stop metadata validation][choice]; [`test_characterizes_string_stop_reason_rejection`](tests/test_sse_output.py), [`test_vllm_terminal_chunk_drops_supported_extensions`](tests/test_sse_output.py), [`test_stop_reason_on_non_terminal_chunk_fails_closed`](tests/test_sse_output.py). | Integer Gemma case already fixed. Stop-string emission on supported deployments remains unconfirmed. |
 | S2 / P1 | SSE delta `reasoning`, `reasoning_content`, `tool_calls`, `function_call`, `refusal`, and `audio`: omission accepts; explicit null or a value rejects. No pending tail is flushed after rejection. | **TBD; team decision required.** Separate text needing inspection from empty/auxiliary values; do not blindly forward unknown deltas. | [Delta allowlist][delta]; [`test_characterizes_sse_delta_field_presence`](tests/test_sse_output.py), 18 cases. | Independent reasoning fields may differ from the earlier Gemma sample, whose text arrived in `delta.content`. Fresh supported-model samples are needed. |
 | S3 / P1 | Unknown choice field `weight_versions`: omission accepts; null and `[]` reject. The generic unknown-field rejection is not limited to this example. | **TBD; team decision required** on auxiliary metadata handling. Do not infer safety for arbitrary future fields. | [Choice allowlist][choice]; [`test_characterizes_sse_choice_metadata_presence`](tests/test_sse_output.py), [`test_unsupported_choice_extensions_fail_closed`](tests/test_sse_output.py). | Conditional: affects a deployment only if the field is serialized. Schema presence alone does not establish wire behavior. |
-| E1 / P1 | Real Envoy, buffered mode: upstream 401/429/500 with `application/json` and `{"error":...}` becomes complete HTTP 502 with `Guardrail response processing failed.` Original error text is not returned. | **TBD; team decision required** on status, safe error-body handling, and headers such as `Retry-After`. No error pass-through change here. | [Headers/body processing][buffered-http]; [`test_characterizes_envoy_buffered_upstream_error_replacement`](tests/test_envoy.py), 3 cases. | Wire-level behavior confirmed using a synthetic upstream. Real authentication/rate-limit failure samples and error-header handling remain unverified. |
-| E2 / P1 | Real Envoy, streaming mode: the same upstream JSON errors become complete HTTP 502 with `Unsupported guardrail response.` They are rejected at the content-type check. | **TBD; team decision required**, separately from malformed SSE after headers. This test does not characterize every possible upstream error format. | [Streaming header checks][stream-http]; [`test_characterizes_envoy_streaming_upstream_json_error_replacement`](tests/test_envoy_sse.py), 3 cases. | Same evidence limit as E1. No claim that every non-2xx response follows this path. |
+| E1 / P1 | Real Envoy, buffered mode: upstream 401/429/500 with `application/json` and `{"error":...}` becomes complete HTTP 502 with `Guardrail response processing failed.` Original error text, the supplied 401 `WWW-Authenticate`, and 429/500 `Retry-After` are not returned. | **TBD; team decision required** on status, safe error-body handling, and error-header preservation. No error pass-through change here. | [Headers/body processing][buffered-http]; [`test_characterizes_envoy_buffered_upstream_error_replacement`](tests/test_envoy.py), 3 cases, including delta-seconds and HTTP-date retry values. | Status/body/header behavior confirmed using a synthetic upstream. Real authentication/rate-limit failure samples remain unverified. |
+| E2 / P1 | Real Envoy, streaming mode: the same upstream JSON errors become complete HTTP 502 with `Unsupported guardrail response.` They are rejected at the content-type check; supplied authentication/retry headers are also absent downstream. | **TBD; team decision required**, separately from malformed SSE after headers. This test does not characterize every possible upstream error format. | [Streaming header checks][stream-http]; [`test_characterizes_envoy_streaming_upstream_json_error_replacement`](tests/test_envoy_sse.py), 3 cases with the same error headers as E1. | Same evidence limit as E1. No claim that every non-2xx response follows this path. |
 
 For S1/S3, the separately pinned
 [vLLM schema at `fa751295eef1d9c7c399dd3c1e4c0c47dfc3f795`](https://github.com/vllm-project/vllm/blob/fa751295eef1d9c7c399dd3c1e4c0c47dfc3f795/vllm/entrypoints/openai/chat_completion/protocol.py#L195)
@@ -99,6 +99,10 @@ ENVOY_BINARY=/absolute/path/to/verified/envoy python -m pytest -q \
 ```
 
 Total: **384 passed**, including **45 new characterization cases**.
+The initial runs were recorded at audit commit
+`912ab62c9a875f8a85c45c5973b3a291ba6585ef`. The error-header supplement extends
+the existing six error cases without adding test cases; both Envoy suites were
+rerun with **27 passed**, while the unchanged Python-only suites were not rerun.
 To reproduce an individual finding, select its linked test with
 `python -m pytest -q tests/<file>.py::<test_name>`; use `ENVOY_BINARY` for wire
 tests. Parameterized cases contain the exact synthetic inputs in source.
@@ -108,6 +112,45 @@ The HTTP error evidence is from real Envoy and a controlled local upstream,
 not a live model or a deployed gateway cluster. No runtime behavior changed.
 Tests covering an existing restriction do not make that restriction a product
 requirement.
+
+### Error-header supplement
+
+Both named E1/E2 tests now inject the following headers into the actual upstream
+HTTP response and inspect the downstream headers:
+
+| Upstream status | Supplied header | Observed downstream header |
+|---|---|---|
+| 401 | `WWW-Authenticate: Bearer realm="test"` | Absent |
+| 429 | `Retry-After: 60` | Absent |
+| 500 | `Retry-After: Wed, 01 Jan 2031 00:00:00 GMT` | Absent |
+
+These characterize header loss when a JSON error is replaced, not all Envoy
+local-reply configurations or all error formats. Whether the adapter should
+preserve these values remains a product decision; no retries or runtime
+header-preservation behavior are introduced.
+
+### Real-model sampling record
+
+**Pending: no real-model captures were collected by this audit.** Earlier demo
+observations motivated the tests but are not substituted for versioned,
+reviewable samples. The synthetic cases establish code behavior, not which
+fields a supported deployment actually emits.
+
+| Sample ID | Planned capture | Status / missing evidence | Related findings |
+|---|---|---|---|
+| M1 | Direct and guarded buffered JSON from a supported model | Pending model/server versions, request options, sanitized response pair and code baseline | B1/B2/B3 |
+| M2 | Direct and guarded SSE, including the complete terminal sequence | Pending the same metadata plus all events, `[DONE]`, and HTTP completion result; record whether stop reasons, independent reasoning and auxiliary fields actually occur | S1/S2/S3 |
+| M3 | Authorized authentication/rate-limit/server-error observations, where reproducible | Pending safe response status/header/body captures; do not generate disruptive traffic merely to force 429/500 | E1/E2 |
+
+For each completed record, include capture time, adapter commit, model/server
+identity and version, request parameters, direct/guarded outcome, sanitized
+fixture location, and its regression-test name. Never include API keys,
+authorization/cookie values or private response text. A response that omits an
+optional field does not prove that other versions/options omit it.
+
+The sampling records are follow-up work and do **not** block this tests/docs-only
+audit PR. They do block claims that the matrix certifies supported deployments
+or that a newly identified case affects a particular live model.
 
 ## Remaining work and acceptance
 

@@ -56,6 +56,7 @@ async def running_envoy_proxy(
     *,
     content_type="text/event-stream",
     upstream_status=200,
+    upstream_headers=(),
     body_gate=None,
     next_chunk_gate=None,
     eof_gate=None,
@@ -76,6 +77,9 @@ async def running_envoy_proxy(
             writer.write(
                 f"HTTP/1.1 {upstream_status} {HTTPStatus(upstream_status).phrase}\r\n".encode()
                 + f"Content-Type: {content_type}\r\n".encode()
+                + b"".join(
+                    f"{key}: {value}\r\n".encode() for key, value in upstream_headers
+                )
                 + b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
             )
             await writer.drain()
@@ -308,19 +312,29 @@ async def test_real_envoy_error_before_headers_is_fixed_502(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("upstream_status", [401, 429, 500])
+@pytest.mark.parametrize(
+    "upstream_status, upstream_headers",
+    [
+        (401, (("www-authenticate", 'Bearer realm="test"'),)),
+        (429, (("retry-after", "60"),)),
+        (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
+    ],
+)
 async def test_characterizes_envoy_streaming_upstream_json_error_replacement(
-    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status
+    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
 ):
     body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
     async with running_envoy_proxy(
         envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), [body],
         content_type="application/json", upstream_status=upstream_status,
+        upstream_headers=upstream_headers,
     ) as (port, _):
-        status, _, received, complete = await asyncio.to_thread(get_response, port)
+        status, headers, received, complete = await asyncio.to_thread(get_response, port)
     assert status == 502 and complete
     assert received == b"Unsupported guardrail response."
     assert b"upstream-error-detail" not in received
+    assert headers.get_all("retry-after") is None
+    assert headers.get_all("www-authenticate") is None
 
 
 @pytest.mark.asyncio
