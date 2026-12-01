@@ -87,6 +87,11 @@ synthetic tests.
 
 ## Reproduction
 
+Combined run on upstream `8001979` with PR 303 `6962623`, PR 304 `74b546e`,
+PR 305 `c6d1087`, and audit `bfc45ff`: **443 passed, none skipped** with
+checksum-verified Envoy 1.36.11. The four revisions merged locally without
+conflict; no live model was involved.
+
 Run `ENVOY_BINARY=/absolute/path/to/verified/envoy python -m pytest -q` from this package directory on the combined tree. The original 384-test count and intermediate header/error-event runs refer only to the [historical audit revision](https://github.com/xiaoqi-7/production-stack/tree/98ba0aee0a12fd25d01e46566aa4b33c6abe97f5). Their assertions that extra fields passed through, errors became 502, or SSE errors completed normally are not current expectations.
 
 ### Real-model sampling record
