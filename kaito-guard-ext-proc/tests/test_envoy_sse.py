@@ -317,6 +317,7 @@ async def test_real_envoy_error_before_headers_is_fixed_502(
     [
         (401, (("www-authenticate", 'Bearer realm="test"'),)),
         (429, (("retry-after", "60"),)),
+        (404, (("x-kaito-error-source", "gateway"),)),
         (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
     ],
 )
@@ -324,6 +325,8 @@ async def test_envoy_preserves_upstream_http_error(
     envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
 ):
     body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
+    if upstream_status == 404:
+        body = (Path(__file__).parent / "fixtures/model_not_found.json").read_bytes()
     async with running_envoy_proxy(
         envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), [body],
         content_type="application/json", upstream_status=upstream_status,

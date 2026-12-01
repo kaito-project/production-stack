@@ -20,6 +20,7 @@ import shutil
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from http.client import HTTPConnection
+from pathlib import Path
 
 import grpc
 import pytest
@@ -280,6 +281,7 @@ async def test_envoy_malformed_json_returns_generic_502(
     [
         (401, (("www-authenticate", 'Bearer realm="test"'),)),
         (429, (("retry-after", "60"),)),
+        (404, (("x-kaito-error-source", "gateway"),)),
         (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
     ],
 )
@@ -287,6 +289,8 @@ async def test_envoy_preserves_upstream_http_error(
     envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
 ):
     body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
+    if upstream_status == 404:
+        body = (Path(__file__).parent / "fixtures/model_not_found.json").read_bytes()
     async with proxy(
         envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), body,
         upstream_status=upstream_status, upstream_headers=upstream_headers,
