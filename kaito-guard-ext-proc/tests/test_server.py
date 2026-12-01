@@ -255,6 +255,33 @@ async def test_process_preserves_original_bytes_for_optional_safe_reasoning(reas
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field, value", [
+    ("tool_calls", []), ("function_call", {}), ("extension", False),
+    ("extension", "private-model-text"), ("role", "private-model-text"),
+    ("refusal", []), ("reasoning_content", 0),
+])
+async def test_unsupported_message_field_rejects_entire_body(field, value):
+    document = json.loads(chat_body("a secret", "safe reply"))
+    document["choices"][1]["message"][field] = value
+    async with processor(make_policy(action="redact")) as stub:
+        _, result = await exchange(stub, json.dumps(document).encode())
+    assert result.immediate_response.status.code == 502
+    assert result.immediate_response.body == b"Guardrail response processing failed."
+
+
+@pytest.mark.asyncio
+async def test_null_message_extensions_preserve_original_bytes():
+    document = json.loads(chat_body("safe reply"))
+    document["choices"][0]["message"].update(
+        reasoning_content=None, refusal=None, tool_calls=None, extension=None
+    )
+    body = json.dumps(document, indent=2).encode()
+    async with processor(make_policy()) as stub:
+        _, result = await exchange(stub, body)
+    assert result == pb.ProcessingResponse(response_body=pb.BodyResponse())
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("choice_index", [0, 1])
 async def test_reasoning_blocks_whole_response_after_content_redaction(choice_index):
     policy = make_policy(

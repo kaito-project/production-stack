@@ -267,7 +267,7 @@ async def test_envoy_malformed_json_returns_generic_502(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("blocked_field", ["content", "reasoning"])
+@pytest.mark.parametrize("blocked_field", ["content", "reasoning", "reasoning_content", "refusal"])
 async def test_envoy_block_returns_403_without_original_body_bytes(
     envoy_binary, tmp_path, unused_tcp_port_factory, blocked_field
 ):
@@ -288,8 +288,8 @@ async def test_envoy_block_returns_403_without_original_body_bytes(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "redacted_fields",
-    [("content",), ("reasoning",), ("content", "reasoning")],
-    ids=["content", "reasoning", "content-and-reasoning"],
+    [("content",), ("reasoning",), ("content", "reasoning"), ("reasoning_content", "refusal")],
+    ids=["content", "reasoning", "content-and-reasoning", "reasoning-content-and-refusal"],
 )
 async def test_envoy_redaction_replaces_body_and_content_length(
     envoy_binary, tmp_path, unused_tcp_port_factory, redacted_fields
