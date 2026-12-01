@@ -44,6 +44,16 @@ These contracts supersede four observations in the [archived audit at 98ba0ae](h
 | E1/E2 | Both modes preserve upstream HTTP 4xx/5xx status, raw error body and end-to-end headers. **Error bodies are not scanned.** The 404 case replays the proposal's `model_not_found` envelope, not a production capture. | [PR 305](https://github.com/kaito-project/production-stack/pull/305): `test_envoy_preserves_upstream_http_error` in both HTTP suites; 401/404/429/500 with authentication, source or retry headers. |
 | E3 | A data event named `error` or a non-null top-level JSON `error` aborts the stream without flushing pending output or emitting finish/DONE. Normal usage metadata is still accepted. | [PR 303](https://github.com/kaito-project/production-stack/pull/303): `test_real_envoy_rejects_sse_without_releasing_pending_body` and adapter error/usage controls. |
 
+Three details matter when applying these contracts together:
+
+- B2 validates every message before scanning any text. Unsupported structure
+  yields 502 even when an earlier choice would trigger a 403 policy block.
+- E1/E2 preserve application headers such as `Retry-After`, not HTTP framing.
+  A fixed-length upstream 429 with a `text/event-stream` error body must
+  complete with the original bytes; Envoy may reframe it. E3 does not run.
+- E3 checks the decoded JSON object. With duplicate keys the shared parser uses
+  the last value; strict duplicate-key detection for SSE is deferred.
+
 ## Priority findings and open decisions
 
 Every expected behavior marked **TBD** is intentionally unresolved.
