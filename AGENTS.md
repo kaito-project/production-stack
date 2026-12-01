@@ -43,6 +43,7 @@ Read the references for the area you change, not the whole table.
 - **Versions.** Chart `version`/`appVersion` and the image tags of this repo's own images (gpu-node-mocker, status reporter) change only in release PRs. Umbrella dependencies are bumped with [hack/bump-chart-deps.sh](hack/bump-chart-deps.sh), which a scheduled workflow also runs. Chart image defaults and runtime Go, Python, and Helm dependencies pin exact versions, never `latest`.
 - **`test/e2e` is imported by other repositories.** Spec files are `*_spec.go`, specs reach Helm only through `deploy.Deployer`, and exported helpers and `deploy` types stay backward compatible. Before adding a spec, read [Adding a new e2e test](test/e2e/README.md#adding-a-new-e2e-test).
 - **Generated RBAC.** `make manifests` regenerates `clusterrole-auto-generated.yaml` for gpu-node-mocker and the status reporter from `+kubebuilder:rbac` markers; edit the markers and commit the regenerated YAML with them.
+- **Comments.** A comment carries only the non-obvious why (a reason, an external constraint, a trap), in one or two lines unless asked for more; names and code carry the what. A small helper gets at most a one-line doc comment, and the history and reasoning of a change go in the PR description.
 - New Go files start with [hack/boilerplate.go.txt](hack/boilerplate.go.txt).
 
 ## Development commands
