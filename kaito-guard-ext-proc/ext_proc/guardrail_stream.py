@@ -34,6 +34,15 @@ class GuardrailStreamError(ValueError):
     """The response violates the single-choice streaming protocol."""
 
 
+def _is_named_error(event: SSEEvent) -> bool:
+    # SSE uses the last event field; a block without data is not dispatched.
+    if event.data is not None:
+        for line in reversed(event.lines):
+            if line == "event" or line.startswith("event:"):
+                return line in ("event:error", "event: error")
+    return False
+
+
 class GuardrailStream:
     """Scan one response's SSE text before releasing it.
 
@@ -236,6 +245,8 @@ class GuardrailStream:
         for event in events:
             if self._done_seen and event.data is not None:
                 raise GuardrailStreamError("Data received after the DONE event.")
+            if _is_named_error(event):
+                raise GuardrailStreamError("Upstream SSE error event.")
             parsed = parse_openai_chat_sse_event(event)
             if parsed.status == OpenAIChatChunkParseStatus.NO_DATA:
                 continue
@@ -246,9 +257,11 @@ class GuardrailStream:
                 raise GuardrailStreamError(
                     f"Invalid OpenAI stream event: {parsed.status}."
                 )
+            assert parsed.payload is not None
+            if parsed.payload.get("error") is not None:
+                raise GuardrailStreamError("Upstream SSE error event.")
             choices = parsed.parsed_choices
             if self._sse_output:
-                assert parsed.payload is not None
                 self._capture_response_metadata(parsed.payload, has_choices=bool(choices))
             if not choices:
                 continue
