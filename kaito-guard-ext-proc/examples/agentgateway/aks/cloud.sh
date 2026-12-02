@@ -26,7 +26,7 @@ case ${1:-} in
     trap 'rm -rf -- "$d/context"; rmdir "$d"' EXIT
     mkdir "$d/context"
     git -C "$root" archive "$rev" docker/Dockerfile.kaito-guard-ext-proc kaito-guard-ext-proc/setup.py kaito-guard-ext-proc/ext_proc | tar -x -C "$d/context"
-    az acr build --subscription "$SUBSCRIPTION" -r "$ACR" -t "kaito-guard-ext-proc:$rev" -f docker/Dockerfile.kaito-guard-ext-proc "$d/context"
+    (cd "$d/context" && az acr build --subscription "$SUBSCRIPTION" -r "$ACR" -t "kaito-guard-ext-proc:$rev" -f docker/Dockerfile.kaito-guard-ext-proc .)
     # Verify a real kubelet pull in the authorized namespace, not a role-name guess.
     pod="guard-demo-pull-$(date +%s)"
     "${k[@]}" -n "$ns" run "$pod" --image="$registry/kaito-guard-ext-proc:$rev" --image-pull-policy=Always \
