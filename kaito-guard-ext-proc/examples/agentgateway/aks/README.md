@@ -136,3 +136,24 @@ was run on disposable **kind v1.32.0**, with the official agentgateway v1.8.1
 container and the PR's processor source over cached dependencies. Standalone
 fixture checks passed; this is **not** an ACR build, AKS test, managed listener
 test or live-model test.
+
+## AKS validation — 2026-12-03
+
+Environment: AKS `aks-kaito-guardrail-demo`, Kubernetes 1.36.5,
+agentgateway v1.8.1, processor commit `e73deac`.
+Real model: AIManager-hosted `google/gemma-4-E4B-it`.
+
+Passed on AKS:
+- Safe output, buffered redaction and HTTP 403 blocking.
+- Cross-event SSE redaction and approved output before upstream EOF.
+- Missing-DONE handling and unavailable-processor failure closure.
+- Real-model buffered and SSE redaction, with direct-response baselines.
+- Explicit chunked JSON redaction regression.
+
+The real-model buffered path initially disconnected. Removing
+Transfer-Encoding when replacing the buffered body resolved the observed
+failure. The ACR build command was also corrected to run in its staged
+build context.
+
+Managed App Routing integration, external ingress DNS/TLS and production
+performance were not validated.
