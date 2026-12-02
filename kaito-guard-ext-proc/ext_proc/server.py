@@ -93,15 +93,17 @@ def _immediate_response(status: int, message: str, details: str) -> pb.Processin
 
 class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorServicer):
     def __init__(
-        self, policy: GuardrailPolicyConfig | None = None, *, streaming: bool = False
+        self, policy: GuardrailPolicyConfig | None = None, *, streaming: bool = False,
+        full_duplex: bool = False,
     ) -> None:
         self.policy = policy
-        self.streaming = streaming
+        self.streaming = streaming or full_duplex
+        self.full_duplex = full_duplex
         if policy is None:
             logger.warning(
                 "No guardrail policy configured; response protection is disabled"
             )
-        elif streaming:
+        elif self.streaming:
             policy.build_window_scanner()
         else:
             # Fail startup on scanner construction errors; never silently disable a policy.
@@ -197,8 +199,10 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                 continue
             if request_type == "response_headers":
                 if _is_upstream_http_error(request.response_headers.headers):
-                    # Clean ext_proc completion lets Envoy forward the original response.
-                    yield pb.ProcessingResponse(response_headers=pb.HeadersResponse())
+                    # Envoy accepts clean completion; agentgateway needs an explicit
+                    # transition out of buffered processing before we leave the RPC.
+                    yield pb.ProcessingResponse(response_headers=pb.HeadersResponse(),
+                        mode_override=ProcessingMode(response_body_mode=ProcessingMode.NONE))
                     return
                 headers = {
                     header.key.lower(): (
@@ -287,6 +291,9 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
         policy: GuardrailPolicyConfig,
     ) -> AsyncGenerator[pb.ProcessingResponse, None]:
         guardrail_stream: GuardrailStream | None = None
+        expected_mode = (ProcessingMode.FULL_DUPLEX_STREAMED if self.full_duplex
+                         else ProcessingMode.STREAMED)
+        upstream_error = False
         try:
             async for request in request_iterator:
                 request_type = request.WhichOneof("request")
@@ -299,21 +306,31 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                 if (
                     request.HasField("protocol_config")
                     and request.protocol_config.response_body_mode
-                    != ProcessingMode.STREAMED
+                    != expected_mode
                 ):
-                    logger.warning("Guardrail requires STREAMED response body mode")
+                    logger.warning("Guardrail requires %s response body mode",
+                                   ProcessingMode.BodySendMode.Name(expected_mode))
                     yield _immediate_response(
                         502, "Unsupported guardrail mode.", "guardrail_unsupported_mode"
                     )
                     return
-                if request_type == "request_headers" and guardrail_stream is None:
+                if request_type == "response_body" and upstream_error:
+                    end = request.response_body.end_of_stream
+                    yield _duplex_body(request.response_body.body, end)
+                    if end:
+                        return
+                    continue
+                if request_type == "request_headers" and guardrail_stream is None and not upstream_error:
                     yield pb.ProcessingResponse(
                         request_headers=pb.HeadersResponse(),
                     )
                     continue
-                if request_type == "response_headers" and guardrail_stream is None:
+                if request_type == "response_headers" and guardrail_stream is None and not upstream_error:
                     if _is_upstream_http_error(request.response_headers.headers):
+                        upstream_error = True
                         yield pb.ProcessingResponse(response_headers=pb.HeadersResponse())
+                        if self.full_duplex and not request.response_headers.end_of_stream:
+                            continue
                         return
                     headers = {
                         header.key.lower(): (
@@ -354,12 +371,13 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                     yield _build_sse_header_update()
                     continue
                 if request_type == "response_body" and guardrail_stream is not None:
+                    end = request.response_body.end_of_stream
                     try:
                         result = await asyncio.to_thread(
                             guardrail_stream.feed, request.response_body.body
                         )
                         output_chunks = result.chunks
-                        if request.response_body.end_of_stream and not result.blocked:
+                        if end and not result.blocked:
                             result = await asyncio.to_thread(guardrail_stream.finish)
                             output_chunks += result.chunks
                     except Exception:
@@ -377,16 +395,15 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                             403, policy.block_message, "guardrail_blocked"
                         )
                         return
-                    yield pb.ProcessingResponse(
-                        response_body=pb.BodyResponse(
-                            response=pb.CommonResponse(
-                                body_mutation=pb.BodyMutation(
-                                    body="".join(output_chunks).encode("utf-8")
-                                )
-                            )
-                        )
-                    )
-                    if request.response_body.end_of_stream:
+                    output = "".join(output_chunks).encode("utf-8")
+                    if self.full_duplex:
+                        if output or end:
+                            yield _duplex_body(output, end)
+                    else:
+                        yield pb.ProcessingResponse(response_body=pb.BodyResponse(
+                            response=pb.CommonResponse(body_mutation=pb.BodyMutation(body=output))
+                        ))
+                    if end:
                         return
                     continue
                 await context.abort(
@@ -403,11 +420,20 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                 guardrail_stream.cancel()
 
 
+def _duplex_body(body: bytes, end: bool) -> pb.ProcessingResponse:
+    mutation = pb.BodyMutation()
+    mutation.streamed_response.body = body
+    mutation.streamed_response.end_of_stream = end
+    return pb.ProcessingResponse(response_body=pb.BodyResponse(
+        response=pb.CommonResponse(body_mutation=mutation)
+    ))
+
+
 async def serve(
     host: str = "[::]", port: int = 9000, *, policy: GuardrailPolicyConfig | None = None,
-    streaming: bool = False,
+    streaming: bool = False, full_duplex: bool = False,
 ) -> None:
-    servicer = ExternalProcessorServicer(policy, streaming=streaming)
+    servicer = ExternalProcessorServicer(policy, streaming=streaming, full_duplex=full_duplex)
     server = grpc.aio.server()
     external_processor_pb2_grpc.add_ExternalProcessorServicer_to_server(
         servicer, server
@@ -426,7 +452,7 @@ async def serve(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Run the Envoy guardrail processor.")
     parser.add_argument("--policy", type=Path, help="Path to a JSON guardrail policy")
-    parser.add_argument("--response-body-mode", choices=("BUFFERED", "STREAMED"))
+    parser.add_argument("--response-body-mode", choices=("BUFFERED", "STREAMED", "FULL_DUPLEX_STREAMED"))
     args = parser.parse_args(argv)
     if args.response_body_mode and args.policy is None:
         parser.error("--response-body-mode requires --policy")
@@ -439,7 +465,8 @@ def main(argv: list[str] | None = None) -> None:
             policy = GuardrailPolicyConfig.from_dict(raw)
         except (OSError, ValueError) as exc:
             parser.exit(2, f"Cannot load guardrail policy {args.policy}: {exc}\n")
-    asyncio.run(serve(policy=policy, streaming=args.response_body_mode == "STREAMED"))
+    asyncio.run(serve(policy=policy, streaming=args.response_body_mode == "STREAMED",
+                      full_duplex=args.response_body_mode == "FULL_DUPLEX_STREAMED"))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,6 @@ routes:
         requestBodyMode: none
         responseHeaderMode: send
         responseBodyMode: $mode
-        allowModeOverride: false
+        allowModeOverride: true
   backends:
   - host: 127.0.0.1:$upstream
