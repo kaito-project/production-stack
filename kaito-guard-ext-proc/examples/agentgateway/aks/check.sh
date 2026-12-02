@@ -37,7 +37,10 @@ for mode in redact block sse offline; do
   case $mode in
     redact) [[ $status == 200 ]]; jq -e '.choices[0].message.content == "hello [REDACTED]"' "$d/body" >/dev/null
       [[ $("${post[@]}" -H 'X-Demo-Case: allow') == 200 ]]
-      jq -e '.choices[0].message.content == "hello safe"' "$d/body" >/dev/null ;;
+      jq -e '.choices[0].message.content == "hello safe"' "$d/body" >/dev/null
+      [[ $("${post[@]}" -H 'X-Demo-Case: chunked') == 200 ]]
+      jq -e '.choices[0].message.content == "hello [REDACTED]"' "$d/body" >/dev/null
+      echo "PASS: chunked buffered redaction" ;;
     offline) [[ $status =~ ^5[0-9][0-9]$ ]]; ! grep -Fq 'hello secret' "$d/body" || exit 1 ;;
     block) [[ $status == 403 && $(cat "$d/body") == 'Demo blocked.' ]] ;;
     sse)

@@ -20,12 +20,25 @@ class Fixture(BaseHTTPRequestHandler):
             return
         case = self.headers.get("X-Demo-Case")
         stream = body.get("stream") or case == "incomplete"
+        chunked = case == "chunked" and not stream
+        if chunked:
+            self.protocol_version = "HTTP/1.1"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         if not stream:
             text = "hello safe" if case == "allow" else "hello secret"
-            self.wfile.write(json.dumps({"choices": [{"message": {"role": "assistant", "content": text}}]}).encode())
+            payload = json.dumps({"choices": [{"message": {"role": "assistant", "content": text}}]}).encode()
+            if chunked:
+                self.wfile.write(
+                    f"{len(payload):X}\r\n".encode()
+                    + payload + b"\r\n0\r\n\r\n"
+                )
+                self.wfile.flush()
+            else:
+                self.wfile.write(payload)
             return
         gate.clear()
         for text in (["pending"] if case == "incomplete" else
