@@ -1,0 +1,5 @@
+discovery.txt
+*.log
+*.sh
+README.md
+__pycache__/

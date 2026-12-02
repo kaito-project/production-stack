@@ -1,5 +1,8 @@
 # agentgateway response guard: local compatibility probe
 
+For Kubernetes manifests, Azure Cloud Shell scripts, and separate managed
+routing vs standalone guard acceptance criteria, see the [AKS demo](aks/README.md).
+
 The PoC supports buffered JSON and guarded text SSE through agentgateway.
 For SSE, pair gateway `fullDuplexStreamed` with processor
 `--response-body-mode FULL_DUPLEX_STREAMED --policy PATH`. This is a separate

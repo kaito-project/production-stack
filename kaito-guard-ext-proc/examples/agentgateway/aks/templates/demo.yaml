@@ -1,0 +1,120 @@
+{{- $image := required "set processorImage to the built PoC image" .Values.processorImage }}
+{{- $cases := list "redact" "block" "sse" "offline" }}
+{{- if .Values.modelHost }}
+{{- if not (regexMatch `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$` .Values.modelHost) }}{{ fail "modelHost must be a DNS hostname without a scheme, port or path" }}{{ end }}
+{{- $cases = concat $cases (list "model" "model-sse") }}
+{{- end }}
+{{- range $case := $cases }}
+{{- $real := hasPrefix "model" $case }}
+{{- $sse := hasSuffix "sse" $case }}
+{{- $name := printf "%s-%s" $.Release.Name $case }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  fixture.py: |
+{{ $.Files.Get "fixture.py" | indent 4 }}
+  client.py: |
+{{ $.Files.Get "client.py" | indent 4 }}
+  gateway.yaml: |
+    config:
+      adminAddr: 127.0.0.1:0
+      readinessAddr: 127.0.0.1:0
+      statsAddr: 127.0.0.1:0
+    gateways:
+      demo: {port: 8080{{ if $real }}, bindAddress: 127.0.0.1{{ end }}}
+    routes:
+    - gateways: [demo]
+      matches:
+      - path: {exact: /v1/chat/completions}
+      policies:
+        extProc:
+          host: 127.0.0.1:{{ ternary 9001 9000 (eq $case "offline") }}
+          failureMode: failClosed
+          processingOptions:
+            requestHeaderMode: skip
+            requestBodyMode: none
+            responseHeaderMode: send
+            responseBodyMode: {{ ternary "fullDuplexStreamed" "buffered" $sse }}
+            allowModeOverride: true
+      backends:
+      - host: 127.0.0.1:8081
+  policy.json: |
+    {"action":"{{ ternary "block" "redact" (eq $case "block") }}","blockMessage":"Demo blocked.","scanner_configs":[{"type":"ban_substrings","substrings":["secret"]}]}
+  default.conf: |
+    server {
+      listen 127.0.0.1:8081;
+      {{- if $real }}
+      location /v1/ {
+        proxy_pass https://{{ $.Values.modelHost }};
+        proxy_set_header Host {{ $.Values.modelHost }};
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+      }
+      {{- end }}
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      automountServiceAccountToken: false
+      volumes:
+      - name: config
+        configMap: {name: {{ $name }}}
+      {{- if $real }}
+      - name: auth
+        secret: {secretName: {{ $.Values.modelSecret | quote }}}
+      {{- end }}
+      containers:
+      - name: gateway
+        image: {{ $.Values.gatewayImage | quote }}
+        args: ["-f", "/demo/gateway.yaml"]
+        volumeMounts: [{name: config, mountPath: /demo, readOnly: true}]
+        {{- if not $real }}
+        readinessProbe: {tcpSocket: {port: 8080}}
+        {{- end }}
+      - name: processor
+        image: {{ $image | quote }}
+        command: ["python", "-m", "ext_proc.server"]
+        args: ["--policy", "/demo/policy.json", "--response-body-mode", "{{ ternary "FULL_DUPLEX_STREAMED" "BUFFERED" $sse }}"]
+        volumeMounts:
+        - {name: config, mountPath: /demo, readOnly: true}
+        {{- if $real }}
+        - {name: auth, mountPath: /demo-auth, readOnly: true}
+        env: [{name: AUTH_HEADER, value: {{ $.Values.modelAuthHeader | quote }}}]
+        {{- end }}
+        readinessProbe: {tcpSocket: {port: 9000}}
+      - name: fixture
+        {{- if $real }}
+        image: {{ $.Values.fixtureImage | quote }}
+        volumeMounts:
+        - {name: config, mountPath: /etc/nginx/conf.d/default.conf, subPath: default.conf, readOnly: true}
+        {{- else }}
+        image: {{ $image | quote }}
+        command: ["python", "/demo/fixture.py"]
+        volumeMounts: [{name: config, mountPath: /demo, readOnly: true}]
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector: {app: {{ $name }}}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+{{- end }}

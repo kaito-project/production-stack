@@ -1,0 +1,19 @@
+{{- with .Values.managedRoute }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: guard-demo-routing-only
+spec:
+  hostnames: [{{ required "dedicated test hostname required" .hostname | quote }}]
+  parentRefs:
+  - name: {{ required "existing Gateway required" .gateway | quote }}
+    namespace: {{ required "Gateway namespace required" .namespace | quote }}
+    sectionName: {{ required "HTTP listener name required" .listener | quote }}
+  rules:
+  {{- range $case := list "redact" "block" "sse" "offline" }}
+  - matches:
+    - path: {type: Exact, value: /v1/chat/completions}
+      headers: [{name: x-demo-mode, value: {{ $case }}}]
+    backendRefs: [{name: guard-demo-{{ $case }}, port: 8080}]
+  {{- end }}
+{{- end }}

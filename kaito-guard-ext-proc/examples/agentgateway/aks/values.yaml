@@ -1,0 +1,6 @@
+processorImage: ""
+gatewayImage: ghcr.io/agentgateway/agentgateway:v1.8.1
+fixtureImage: nginx:stable-alpine
+modelHost: ""
+modelSecret: guard-demo-model
+modelAuthHeader: api-key
