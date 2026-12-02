@@ -66,6 +66,36 @@ def test_body_events_are_self_contained_without_empty_metadata_events(choice_met
     assert wire.endswith(DONE)
 
 
+@pytest.mark.parametrize("sse_output", [False, True])
+@pytest.mark.parametrize("event", [
+    b'data: {"error":{"message":"private detail"}}\n\n',
+    b'event:error\ndata: {"message":"private detail"}\n\n',
+    b'event: error\ndata: [DONE]\n\n',
+])
+def test_in_band_error_discards_pending_finish_and_done(event, sse_output):
+    stream = GuardrailStream.from_policy(make_policy("redact"), sse_output=sse_output)
+    finish = build_sse_data_chunk({
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+    }).encode()
+    assert stream.feed(make_content_event("pending secret") + finish).chunks == ()
+    with pytest.raises(GuardrailStreamError, match="^Upstream SSE error event\\.$"):
+        stream.feed(event + DONE)
+    assert stream.closed
+    with pytest.raises(RuntimeError, match="closed"):
+        stream.finish()
+
+
+def test_usage_with_null_error_is_not_an_error_event():
+    stream = GuardrailStream.from_policy(make_policy(), sse_output=True)
+    # The last SSE event field wins; comments are not fields.
+    usage = (b'event: error\nevent: message\n: event: error\n'
+             b'data: {"choices":[],"usage":{"total_tokens":1},"error":null}\n\n')
+    assert stream.feed(make_content_event("hello") + usage + DONE).chunks == ()
+    received = "".join(stream.finish().chunks).encode()
+    assert extract_stream_text(received) == "hello"
+    assert received.endswith(DONE) and received.count(DONE) == 1
+
+
 def test_long_response_emits_redacted_sse_before_eof():
     stream = GuardrailStream.from_policy(make_policy("redact"), sse_output=True)
     suffix = "ordinary text " * 120
