@@ -271,6 +271,7 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                     )
                     response.response.header_mutation.remove_headers.extend(
                         [
+                            "transfer-encoding",
                             "etag", "content-md5", "digest",
                             "content-digest", "repr-digest",
                         ]
