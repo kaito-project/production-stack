@@ -324,6 +324,12 @@ change; assistant-role events may precede held-back text.
 Only a body request carrying normal HTTP EOF (`end_of_stream`) permits
 `finish()`. Missing DONE, truncated SSE (even after DONE), or extra data after
 DONE is an error. Comments after DONE are harmless. RPC EOF is not HTTP EOF.
+An SSE data event named `error`, or a JSON chunk with a non-null top-level
+`error`, terminates the stream without forwarding the error details, flushing
+pending text, or emitting finish/`[DONE]`. Usage-only chunks without an error
+remain valid metadata. The JSON check uses the shared parser's decoded object:
+duplicate keys are not rejected separately (the last value wins). The adapter
+does not parse the payload a second time.
 
 ### Fail-closed boundary and cancellation
 

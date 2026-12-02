@@ -207,6 +207,8 @@ async def test_real_envoy_allows_clean_sse(
     [
         [make_content_event("se"), make_content_event("cret"), DONE],
         [make_content_event("pending"), b"data: {broken}\n\n", DONE],
+        [make_content_event("pending"), b'data: {"error":{"message":"private"}}\n\n', DONE],
+        [make_content_event("pending"), b'event: error\ndata: {"message":"private"}\n\n', DONE],
         [make_content_event("pending")],
         [
             make_content_event("pending"),
@@ -217,7 +219,8 @@ async def test_real_envoy_allows_clean_sse(
             DONE,
         ],
     ],
-    ids=["cross-event-block", "malformed-event", "missing-done", "non-terminal-stop-reason"],
+    ids=["cross-event-block", "malformed-event", "json-error", "named-error",
+         "missing-done", "non-terminal-stop-reason"],
 )
 async def test_real_envoy_rejects_sse_without_releasing_pending_body(
     envoy_binary, tmp_path, unused_tcp_port_factory, chunks
