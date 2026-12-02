@@ -5,7 +5,7 @@ import pytest
 from ext_proc import server
 
 
-@pytest.mark.parametrize("mode", [None, "BUFFERED", "STREAMED"])
+@pytest.mark.parametrize("mode", [None, "BUFFERED", "STREAMED", "FULL_DUPLEX_STREAMED"])
 def test_cli_loads_policy_before_serving(tmp_path, monkeypatch, mode):
     policy = tmp_path / "policy.json"
     policy.write_text(
@@ -21,6 +21,7 @@ def test_cli_loads_policy_before_serving(tmp_path, monkeypatch, mode):
     serve.assert_awaited_once()
     assert serve.await_args.kwargs["policy"].action == "redact"
     assert serve.await_args.kwargs["streaming"] is (mode == "STREAMED")
+    assert serve.await_args.kwargs["full_duplex"] is (mode == "FULL_DUPLEX_STREAMED")
 
 
 @pytest.mark.parametrize(

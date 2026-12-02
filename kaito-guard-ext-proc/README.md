@@ -10,6 +10,16 @@ service and listens on `[::]:9000`. With an injected policy, `Process` scans
 buffered OpenAI Chat Completions JSON responses through core's policy scanning API.
 Set `streaming=True` at startup to process single-choice text SSE responses instead.
 
+In either mode, an upstream HTTP 4xx or 5xx is an error response, not a model
+completion. With a single valid `:status` in that range the processor finishes
+at response headers without inspecting or rewriting the error body. Envoy
+forwards the upstream status, body bytes and application headers (including
+`WWW-Authenticate` and `Retry-After`); error bodies are **not scanned**, even
+when their media type is `text/event-stream`. Envoy may reframe the message;
+the original `Content-Length` or transfer encoding is not guaranteed.
+This follows the [data-plane error contract](../docs/proposals/20260519-data-plane-error-handling.md).
+An HTTP 200 response does not take this path, even if its JSON contains `error`.
+
 With no arguments, the processor logs a warning and forwards responses without
 scanning. Pass `--policy PATH` to enable scanning. See the
 [local container example](#container).
@@ -324,6 +334,12 @@ change; assistant-role events may precede held-back text.
 Only a body request carrying normal HTTP EOF (`end_of_stream`) permits
 `finish()`. Missing DONE, truncated SSE (even after DONE), or extra data after
 DONE is an error. Comments after DONE are harmless. RPC EOF is not HTTP EOF.
+An SSE data event named `error`, or a JSON chunk with a non-null top-level
+`error`, terminates the stream without forwarding the error details, flushing
+pending text, or emitting finish/`[DONE]`. Usage-only chunks without an error
+remain valid metadata. The JSON check uses the shared parser's decoded object:
+duplicate keys are not rejected separately (the last value wins). The adapter
+does not parse the payload a second time.
 
 ### Fail-closed boundary and cancellation
 

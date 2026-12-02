@@ -16,6 +16,7 @@ import os
 import shutil
 from contextlib import asynccontextmanager, suppress
 from email.parser import BytesHeaderParser
+from http import HTTPStatus
 from http.client import HTTPConnection, IncompleteRead
 from pathlib import Path
 from string import Template
@@ -54,6 +55,9 @@ async def running_envoy_proxy(
     chunks,
     *,
     content_type="text/event-stream",
+    upstream_status=200,
+    upstream_headers=(),
+    fixed_length=False,
     body_gate=None,
     next_chunk_gate=None,
     eof_gate=None,
@@ -71,10 +75,17 @@ async def running_envoy_proxy(
                 request.split(b"\r\n", 1)[1]
             )
             await reader.readexactly(int(request_headers.get("content-length", "0")))
+            framing = (
+                f"Content-Length: {sum(map(len, chunks))}\r\n".encode()
+                if fixed_length else b"Transfer-Encoding: chunked\r\n"
+            )
             writer.write(
-                b"HTTP/1.1 200 OK\r\n"
+                f"HTTP/1.1 {upstream_status} {HTTPStatus(upstream_status).phrase}\r\n".encode()
                 + f"Content-Type: {content_type}\r\n".encode()
-                + b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                + b"".join(
+                    f"{key}: {value}\r\n".encode() for key, value in upstream_headers
+                )
+                + framing + b"Connection: close\r\n\r\n"
             )
             await writer.drain()
             if body_gate is not None:
@@ -82,13 +93,13 @@ async def running_envoy_proxy(
             for index, chunk in enumerate(chunks):
                 if index == 1 and next_chunk_gate is not None:
                     await next_chunk_gate.wait()
-                writer.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                writer.write(chunk if fixed_length else f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
                 await writer.drain()
                 await asyncio.sleep(0.02)
             upstream_chunks_sent.set()
             if eof_gate is not None:
                 await eof_gate.wait()
-            if not truncate_upstream_response:
+            if not fixed_length and not truncate_upstream_response:
                 writer.write(b"0\r\n\r\n")
                 await writer.drain()
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -207,6 +218,8 @@ async def test_real_envoy_allows_clean_sse(
     [
         [make_content_event("se"), make_content_event("cret"), DONE],
         [make_content_event("pending"), b"data: {broken}\n\n", DONE],
+        [make_content_event("pending"), b'data: {"error":{"message":"private"}}\n\n', DONE],
+        [make_content_event("pending"), b'event: error\ndata: {"message":"private"}\n\n', DONE],
         [make_content_event("pending")],
         [
             make_content_event("pending"),
@@ -217,7 +230,8 @@ async def test_real_envoy_allows_clean_sse(
             DONE,
         ],
     ],
-    ids=["cross-event-block", "malformed-event", "missing-done", "non-terminal-stop-reason"],
+    ids=["cross-event-block", "malformed-event", "json-error", "named-error",
+         "missing-done", "non-terminal-stop-reason"],
 )
 async def test_real_envoy_rejects_sse_without_releasing_pending_body(
     envoy_binary, tmp_path, unused_tcp_port_factory, chunks
@@ -303,6 +317,53 @@ async def test_real_envoy_error_before_headers_is_fixed_502(
         status, _, received, complete = await asyncio.to_thread(get_response, port)
     assert status == 502 and complete
     assert received == b"Unsupported guardrail response."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream_status, upstream_headers",
+    [
+        (401, (("www-authenticate", 'Bearer realm="test"'),)),
+        (429, (("retry-after", "60"),)),
+        (404, (("x-kaito-error-source", "gateway"),)),
+        (500, (("retry-after", "Wed, 01 Jan 2031 00:00:00 GMT"),)),
+    ],
+)
+async def test_envoy_preserves_upstream_http_error(
+    envoy_binary, tmp_path, unused_tcp_port_factory, upstream_status, upstream_headers
+):
+    body = b'{"error":{"message":"upstream-error-detail","type":"upstream_error"}}'
+    if upstream_status == 404:
+        body = (Path(__file__).parent / "fixtures/model_not_found.json").read_bytes()
+    async with running_envoy_proxy(
+        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), [body],
+        content_type="application/json", upstream_status=upstream_status,
+        upstream_headers=upstream_headers,
+    ) as (port, _):
+        status, headers, received, complete = await asyncio.to_thread(get_response, port)
+    assert status == upstream_status and complete
+    assert received == body
+    assert headers["content-type"] == "application/json"
+    for key, value in upstream_headers:
+        assert headers.get_all(key) == [value]
+
+
+@pytest.mark.asyncio
+async def test_fixed_length_429_preserves_in_band_error_bytes(
+    envoy_binary, tmp_path, unused_tcp_port_factory
+):
+    body = b'event: error\ndata: {"error":{"message":"rate limited"}}\n\n'
+    async with running_envoy_proxy(
+        envoy_binary, tmp_path, unused_tcp_port_factory, make_policy(), [body],
+        upstream_status=429, upstream_headers=(("retry-after", "60"),), fixed_length=True,
+    ) as (port, _):
+        status, headers, received, complete = await asyncio.to_thread(get_response, port)
+    assert status == 429 and complete
+    assert received == body
+    assert headers["content-type"] == "text/event-stream"
+    assert headers.get_all("retry-after") == ["60"]
+    # Reframing is allowed; if a length is sent it must still be correct.
+    assert headers.get_all("content-length") in (None, [str(len(body))])
 
 
 @pytest.mark.asyncio
