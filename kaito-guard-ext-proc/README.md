@@ -126,10 +126,9 @@ the processor does not maintain per-RPC sequencing state.
   parameters are accepted. SSE, plain text, compressed bodies, header-only
   responses, and bodies without `end_of_stream` are rejected with HTTP 502.
   Responses carrying trailers are outside this phase's scope.
-- Each `choices[*].message.content` must be a string. Optional
-  `choices[*].message.reasoning` is also scanned when it is a string; missing or
-  null reasoning is preserved, and other reasoning types produce HTTP 502.
-  Within each choice, content and then reasoning are scanned independently
+- Each `choices[*].message.content` must be a string. The optional message
+  fields `reasoning`, `reasoning_content`, and `refusal` must be strings or null.
+  Within each choice, these text fields are scanned independently after content, in the order listed,
   through `guardrail_core.buffered.scan_policy_output()`, which constructs fresh
   scanners for each field. Fields and choices are not concatenated. The gateway
   delegates policy execution directly to core rather than maintaining a local
@@ -138,8 +137,14 @@ the processor does not maintain per-RPC sequencing state.
   multipart content, empty choices, malformed UTF-8/JSON, duplicate JSON object
   keys at any depth (including escaped equivalents), and unexpected
   structures are outside this scope and produce HTTP 502, never a successful
-  scan or an uninspected pass-through. Tool arguments and other fields are not
-  scanned, even when accompanied by text content.
+  scan or an uninspected pass-through. The only supported non-null message
+  metadata is `role: "assistant"`. Non-null `tool_calls`, `function_call`, and
+  unknown message fields reject the whole response with HTTP 502, even when
+  empty or accompanied by text. Tool arguments are never rewritten. Missing or
+  null optional fields are preserved. All choices are validated before any
+  policy scan: invalid structure takes precedence over a policy block (502, not 403).
+  This allowlist applies to `message`, not
+  to choice-level or top-level metadata.
 - Core executes scanners in configured order, respecting per-scanner action overrides.
   A blocker hit rejects the entire response with HTTP 403 and `blockMessage`,
   including when reasoning or a later choice is blocked, even after an earlier
@@ -148,7 +153,7 @@ the processor does not maintain per-RPC sequencing state.
   Secrets sanitization is rescanned and must pass unchanged before release.
   Unlike streaming, this path does not reorder redactors before blockers.
 - Passing responses retain the original body bytes. Redaction replaces only the
-  corresponding content and reasoning strings, preserving other JSON fields,
+  corresponding scanned strings, preserving other accepted JSON fields,
   including `usage` and `finish_reason`. JSON whitespace/escaping may change. Body
   replacement sets `content-length` to the actual UTF-8 body byte count and removes
   stale digest/cache-validator headers through the buffered body response's

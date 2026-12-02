@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 pb = external_processor_pb2
 ProcessingMode = processing_mode_pb2.ProcessingMode
+_BUFFERED_TEXT_FIELDS = ("content", "reasoning", "reasoning_content", "refusal")
 
 
 def _reject_json_constant(value: str) -> None:
@@ -108,21 +109,23 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
         choices = document.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ValueError("Expected non-empty choices")
-        body_changed = False
         for choice in choices:
             if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
                 raise ValueError("Expected a choice message")
             message = choice["message"]
-            original_content = message.get("content")
-            if not isinstance(original_content, str):
+            if not isinstance(message.get("content"), str):
                 raise ValueError("Non-text choices are outside the supported scan scope")
-            reasoning = message.get("reasoning")
-            if reasoning is not None and not isinstance(reasoning, str):
-                raise ValueError("Non-text reasoning is outside the supported scan scope")
-            for field, original_text in (
-                ("content", original_content),
-                ("reasoning", reasoning),
-            ):
+            for field, value in message.items():
+                if value is None or (field == "role" and value == "assistant"):
+                    continue
+                if field not in _BUFFERED_TEXT_FIELDS or not isinstance(value, str):
+                    raise ValueError("Unsupported buffered message field")
+
+        body_changed = False
+        for choice in choices:
+            message = choice["message"]
+            for field in _BUFFERED_TEXT_FIELDS:
+                original_text = message.get(field)
                 if original_text is None:
                     continue
                 result = scan_policy_output(
