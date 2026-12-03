@@ -4,7 +4,7 @@ Per-namespace shared resources for production-stack workloads. One `modelharness
 
 - the Istio `Gateway` that fronts the namespace,
 - the catch-all `EnvoyFilter` (`model-not-found-direct`) that returns an OpenAI-compatible `404 model_not_found` directly from Envoy for any path not matched by a deployment-specific `HTTPRoute`,
-- the `models-api` `HTTPRoute` that forwards `GET /v1/models` and `GET /v1/models/{id}` to the cluster-wide model registry, plus the `ReferenceGrant` that authorises it to reach the registry's namespace. On an App Routing cluster this route also publishes the namespace hostname to DNS before any model is deployed,
+- the `models-api` `HTTPRoute` that forwards `GET /v1/models` and `GET /v1/models/{id}` to the cluster-wide model discovery endpoint (`productionstack-status-reporter`), plus the `ReferenceGrant` that authorises it to reach the reporter's namespace. On an App Routing cluster this route also publishes the namespace hostname to DNS before any model is deployed,
 - the per-namespace `EnvoyFilter` that injects BBR's ext_proc into the Gateway HCM, preceded by a Lua filter that removes any client-supplied `X-Gateway-Model-Name` / `X-Gateway-Base-Model-Name` so only BBR sets them,
 - (when `cors.enabled`) the first-position `gateway-cors` Lua filter that answers allowed browser preflights locally and decorates authenticated `/v1` responses,
 - the unified-error `local_reply` filter that maps fail-closed BBR / ext_authz outages and any other `>= 500` reply onto a consistent OpenAI-compatible error envelope,
@@ -108,7 +108,7 @@ Top-level values (see [`values.yaml`](./values.yaml) for the full schema, defaul
 | `networkPolicy.enabled`                   | `true`                           | Render the per-namespace `CiliumNetworkPolicy`. **Requires the Cilium dataplane** (see above). Disable when running on a non-Cilium cluster.                                                               |
 | `networkPolicy.allowedIngressNamespaces`  | `[keda, kaito-system, kube-system, monitoring]` | Cross-namespace ingress allowlist for inference pods. Each entry renders a `fromEndpoints` clause keyed off `k8s:io.kubernetes.pod.namespace`. Empty = strict per-namespace isolation. |
 | `modelsAPI.serviceNamespace` / `.servicePort` | `kube-system` / `8082` | Where the cluster-wide `productionstack-status-reporter` models Service actually runs. The Service *name* is pinned, so only these two need to match the umbrella install. |
-| `modelsAPI.timeout`                       | `10s`                            | Request timeout of the `models-api` route (HTTPRoute `timeouts.request`, Gateway API duration format). The registry answers from an in-memory cache, so this only has to cover a cold start. |
+| `modelsAPI.timeout`                       | `10s`                            | Request timeout of the `models-api` route (HTTPRoute `timeouts.request`, Gateway API duration format). It must exceed the status reporter's probe deadline (`productionstack-status-reporter.modelsAPI.probe.deadlineSeconds` in the productionstack chart, `5` by default), which bounds how long the reporter spends checking that deployments are serving. Otherwise clients get a Gateway timeout instead of a partial listing. |
 
 ## Browser CORS
 
@@ -149,7 +149,7 @@ The listing is scoped to this workload namespace and each `id` is the `modeldepl
 Two properties are worth calling out:
 
 - **The namespace is not derived from `Host`.** The `models-api` route sets (overwrites) `X-Kaito-Gateway-Namespace`, so a client cannot forge it to enumerate another tenant's models.
-- **It is a registry, not a health check.** A model is listed as soon as its `InferenceSet` exists. Runtime availability is reported separately (inference requests return `model_unavailable`; the status reporter emits control-plane Events), so discovery never disagrees with what is routable by name.
+- **It is live and best-effort.** A model is listed only when, at request time, one of its Ready leader pods reports it in its own `GET /v1/models`. A deployment that is still starting, scaled to zero, failed, or cannot be checked before the reporter's deadline is left out, and `GET /v1/models/{id}` returns `404 model_not_found` for it. A listed model was serving a moment ago; an omitted one may only be temporarily unreachable.
 
 ## Companion charts
 

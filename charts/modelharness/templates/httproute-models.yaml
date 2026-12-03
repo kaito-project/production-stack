@@ -1,8 +1,8 @@
 {{- if eq .Values.cloudprovider "" }}
 {{/*
 Model discovery route: `GET /v1/models` and `GET /v1/models/{id}` go to the
-cluster-wide productionstack-status-reporter, which lists the InferenceSets
-registered in this namespace. The Azure variant
+cluster-wide productionstack-status-reporter, which lists the InferenceSets in
+this namespace that are serving at request time. The Azure variant
 (templates/azure/httproute-models.yaml) differs only in `hostnames`.
 
 It is an HTTPRoute rather than a route patched in by an EnvoyFilter so the

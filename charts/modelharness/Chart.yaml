@@ -11,7 +11,7 @@ description: |
   enabled — the ext_authz wiring plus the APIKey CR that triggers the
   apikey-operator to mint the per-namespace `llm-api-key` Secret consumed
   by clients. The cluster-wide components these reference (apikey-authz,
-  BBR, and the model registry served by productionstack-status-reporter)
+  BBR, and the model discovery endpoint served by productionstack-status-reporter)
   are installed once per cluster by the `productionstack` umbrella chart.
 type: application
 version: 0.5.2
