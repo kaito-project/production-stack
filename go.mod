@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	github.com/awslabs/operatorpkg v0.0.0-20260217224511-7a138650b2d1
 	github.com/go-logr/logr v1.4.3
-	github.com/kaito-project/kaito v0.11.1-0.20261021033345-250da6958077
+	github.com/kaito-project/kaito v0.13.1-0.20261204054517-e50c5fce1131
 	github.com/onsi/ginkgo/v2 v2.28.1
 	github.com/onsi/gomega v1.39.1
 	github.com/prometheus/client_model v0.6.2
@@ -52,7 +52,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
-	github.com/moby/spdystream v0.5.0 // indirect
+	github.com/moby/spdystream v0.5.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
