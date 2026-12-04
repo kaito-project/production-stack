@@ -223,6 +223,24 @@ subchart's name, e.g. `body-based-routing.bbr.priorityClassName` (see
 - `system-node-critical` pods, such as coredns, outrank these pods and can
   still preempt them.
 
+## Pod security
+
+The BBR, keda-kaito-scaler, and status reporter pods, and the EPP pods of
+the separate `modeldeployment` chart, run with a fixed security context
+that meets the Kubernetes `restricted` Pod Security Standard and Azure
+Policy's "Kubernetes cluster pod security restricted standards for
+Linux-based workloads" initiative:
+
+- Each pod runs as the non-root user and group `65532`, sets `fsGroup`
+  and `supplementalGroups` to `65532`, and uses the `RuntimeDefault`
+  seccomp profile.
+- Each container drops all capabilities, cannot escalate privileges, and
+  has a read-only root filesystem.
+
+The security context is not configurable, so an image that replaces one
+of these components must work as UID `65532` with a read-only root
+filesystem.
+
 ## Consume as a dependency of the kaito chart
 
 Add an entry to the parent chart's `Chart.yaml`:

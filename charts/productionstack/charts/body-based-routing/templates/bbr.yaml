@@ -125,6 +125,20 @@ spec:
             periodSeconds: {{ .Values.bbr.healthCheck.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.bbr.healthCheck.readiness.timeoutSeconds }}
             failureThreshold: {{ .Values.bbr.healthCheck.readiness.failureThreshold }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      # The group IDs are required by Azure Policy's restricted pod security initiative.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        supplementalGroups: [65532]
+        seccompProfile:
+          type: RuntimeDefault
 ---
 apiVersion: v1
 kind: Service

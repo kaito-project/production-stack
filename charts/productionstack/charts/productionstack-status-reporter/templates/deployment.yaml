@@ -113,7 +113,12 @@ spec:
             runAsNonRoot: true
             capabilities:
               drop: ["ALL"]
+      # The group IDs are required by Azure Policy's restricted pod security initiative.
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        supplementalGroups: [65532]
         seccompProfile:
           type: RuntimeDefault
