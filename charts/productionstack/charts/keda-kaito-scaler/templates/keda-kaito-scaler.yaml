@@ -124,6 +124,11 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: server-certs
               mountPath: /tmp/keda-kaito-scaler-certs/server
@@ -141,3 +146,13 @@ spec:
             secretName: keda-kaito-scaler-client-certs
             defaultMode: 0644
       serviceAccountName: keda-kaito-scaler-sa
+      # runAsUser is explicit because the upstream ghcr.io image sets no USER and would run as
+      # root; the group IDs are required by Azure Policy's restricted pod security initiative.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        supplementalGroups: [65532]
+        seccompProfile:
+          type: RuntimeDefault

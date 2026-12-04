@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1110,6 +1111,62 @@ func TestPriorityClassName(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestRestrictedPodSecurity pins that the production-stack pods pass the restricted Pod Security
+// Standard and Azure Policy's restricted pod security initiative, and run with a read-only root filesystem.
+func TestRestrictedPodSecurity(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is required for chart rendering tests")
+	}
+	charts := filepath.Join("..", "..", "..", "..", "charts")
+	subcharts := filepath.Join(charts, "productionstack", "charts")
+	allowedID := func(id *int64) bool { return id != nil && *id >= 1 && *id <= 65535 }
+	for _, tt := range []struct {
+		name  string
+		chart string
+		set   []string
+	}{
+		{name: "epp", chart: filepath.Join(charts, "modeldeployment"), set: []string{"model=test-model"}},
+		{name: "bbr", chart: filepath.Join(subcharts, "body-based-routing")},
+		{name: "keda-kaito-scaler", chart: filepath.Join(subcharts, "keda-kaito-scaler")},
+		{name: "status-reporter", chart: filepath.Join(subcharts, "productionstack-status-reporter")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := []string{"release", tt.chart}
+			for _, value := range tt.set {
+				args = append(args, "--set", value)
+			}
+			deployments := objectsOfKind[appsv1.Deployment](t, renderChart(t, args...), "Deployment")
+			if len(deployments) != 1 {
+				t.Fatalf("expected 1 Deployment, got %d", len(deployments))
+			}
+			pod := deployments[0].Spec.Template.Spec
+			sc := pod.SecurityContext
+			if sc == nil {
+				t.Fatal("pod securityContext is not set")
+			}
+			if sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot || !allowedID(sc.RunAsUser) || !allowedID(sc.RunAsGroup) ||
+				!allowedID(sc.FSGroup) || len(sc.SupplementalGroups) == 0 ||
+				slices.ContainsFunc(sc.SupplementalGroups, func(id int64) bool { return !allowedID(&id) }) ||
+				sc.SeccompProfile == nil || sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+				got, _ := json.Marshal(sc)
+				t.Errorf("pod securityContext %s: want runAsNonRoot, the RuntimeDefault seccomp profile, "+
+					"and user and group IDs in 1-65535", got)
+			}
+			for _, c := range slices.Concat(pod.InitContainers, pod.Containers) {
+				csc := c.SecurityContext
+				if csc == nil || csc.AllowPrivilegeEscalation == nil || *csc.AllowPrivilegeEscalation ||
+					csc.ReadOnlyRootFilesystem == nil || !*csc.ReadOnlyRootFilesystem ||
+					csc.Capabilities == nil || !slices.Contains(csc.Capabilities.Drop, "ALL") || len(csc.Capabilities.Add) > 0 ||
+					(csc.RunAsNonRoot != nil && !*csc.RunAsNonRoot) || (csc.RunAsUser != nil && *csc.RunAsUser == 0) {
+					got, _ := json.Marshal(csc)
+					t.Errorf("container %q securityContext %s: want no privilege escalation, a read-only root "+
+						"filesystem, all capabilities dropped, and no override to root", c.Name, got)
+				}
+			}
+		})
 	}
 }
 
