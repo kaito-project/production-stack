@@ -4,7 +4,7 @@ dependencies:
   version: 1.5.0
 - name: keda-kaito-scaler
   repository: ""
-  version: 0.7.3
+  version: 0.7.4
 - name: gpu-node-mocker
   repository: file://../gpu-node-mocker
   version: 0.5.2
@@ -17,5 +17,5 @@ dependencies:
 - name: productionstack-status-reporter
   repository: ""
   version: 0.5.2
-digest: sha256:272d98bb8492cca7359ec7b7c8682940fde1936c2660ecc39f780d6464104500
-generated: "2026-12-02T06:05:17.215336901Z"
+digest: sha256:1b2432e71ddbb706b9f6114ae2c5ece73d7d8f9285552b0dc80d37d01ace3ffd
+generated: "2026-12-04T04:00:02.839128512Z"
