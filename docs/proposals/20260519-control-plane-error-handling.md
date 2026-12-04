@@ -8,7 +8,7 @@ reviewers:
   - "@tnsimon"
   - "@techworldhello"
 creation-date: 2026-05-19
-last-updated: 2026-11-23
+last-updated: 2026-12-04
 status: implementable
 see-also:
   - "https://github.com/kaito-project/production-stack/issues/71"
@@ -383,8 +383,8 @@ The operator investigates registry and network throughput for the mirror's downl
 - **Terminal pods:** an evicted (`Failed`) pod does not flag its Deployment while a replacement serves, nor its DaemonSet; a Deployment left with only such a pod reports that no pods are running.
 - **`InferenceSetReady` classification:**
   - reasons for which `IsProgressReason` is true are ignored;
-  - `IsTerminatedReason` reasons (e.g. `QuotaExceeded`, `CapacityUnavailable`, `ImagePullError`) are emitted immediately;
-  - other reasons (e.g. `DownloadFailed`) are emitted only after the 5-minute debounce;
+  - `IsTerminatedReason` reasons (e.g. `QuotaExceeded`, `CapacityUnavailable`, `ImagePullError`, `DownloadFailed`) are emitted immediately;
+  - other reasons (e.g. `inferencesetNotReady`, or a provider reason KAITO does not classify such as `CreateInstanceFailed`) are emitted only after the 5-minute debounce;
   - a stale `observedGeneration` is ignored.
 - **Downloader selection** across pod-template InferenceSets, `use-local-weights`, `model-streaming: disabled`, `runtime: transformers`, and `modelStreamingEnabled=true/false`.
 - **`ModelMirror` name resolution:** preset, legacy short name, and `custom` + config.
@@ -417,4 +417,5 @@ The operator investigates registry and network throughput for the mirror's downl
 - [x] 2026-10-22: Deployment- and DaemonSet-based reasons (every cluster reason and `inferencesetEPPNotReady`) now check only the readiness of an object that exists: the deploying party guarantees what it installs exists, so a missing one is not reported, which also keeps components that are not installed on a cluster from being flagged. The E2E restricted-instance-type spec now asserts the pass-through of a Karpenter `AsyncProvisioningError`.
 - [x] 2026-11-23: A pod waiting for a node was reported once it outlasted the startup grace (60 seconds, 30 in the E2E), though a new CPU node on AKS took 94–109 seconds in the daily E2E. A pod that has no node yet is now withheld for at least a fixed 5 minutes. A pod that has a node but no kubelet status yet is timed from when it got the node instead of from its creation, which could report it in the seconds after a long wait. A pod failing on its node is reported in preference to one waiting for a node, so the wait never hides a failing pod. Each cluster component now has a reason of its own: `clusterKedaNotReady` is split into `clusterKedaOperatorNotReady` and `clusterKedaMetricsAPIServerNotReady`, `clusterGatewayAuthNotReady` into `clusterAPIKeyAuthzNotReady`, `clusterAPIKeyOperatorNotReady` and `clusterAzureAuthzNotReady`, and `clusterLocalCSIDriverNotReady` into `clusterLocalCSIManagerNotReady` and `clusterLocalCSINodeNotReady`. Updated the §1.2 catalogue, §1.3, the §3 startup-gating requirement and the Test Plan.
 - [x] 2026-11-23: On a cluster with AKS node auto-provisioning, the local CSI node pod of almost every new node was reported (224 Event writes in 7 days, each naming a different new node, cause `ContainerCreating`): a DaemonSet pod that tolerates a new node's not-ready taint is scheduled to the node as soon as the node registers, so the pod never waited unscheduled and got only the global startup grace while the node was still starting. Such a pod is now withheld until its node is 5 minutes old. A pod the kubelet evicted stays `Failed` until it is deleted, which kept its component flagged while a replacement served; pods in a terminal phase are now ignored, and a Deployment left with only such pods reports that no pods are running. Every E2E run also reported the local CSI node pod of a `gpu-node-mocker` node that its test had just deleted: the pod, which never ran, stays until the pod garbage collector removes it 40 to 60 seconds later, and the reporter recognized a fake node only by the label on the Node, which was gone. A pod whose Node no longer exists is now ignored. Updated §1.2, §1.3, the §3 startup-gating requirement and the Test Plan.
+- [x] 2026-12-04: Bumped KAITO to `e50c5fce1` on its `release-0.13` branch, which makes `DownloadFailed` a terminal reason ([kaito-project/kaito#2616](https://github.com/kaito-project/kaito/pull/2616)), so a failed model download is now reported at once instead of after the 5-minute debounce. Updated the Test Plan.
 - [ ] TBD: TSG-1 (control-plane errors) merged, internal-only
