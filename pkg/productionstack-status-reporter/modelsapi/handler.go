@@ -17,9 +17,11 @@ limitations under the License.
 package modelsapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -49,12 +51,15 @@ const (
 // Handler serves the model discovery endpoints. It is safe for concurrent use.
 type Handler struct {
 	lister *Lister
-	log    logr.Logger
+	// deadline bounds each request. Deployments not proven serving by then are
+	// left out of the answer rather than delaying it.
+	deadline time.Duration
+	log      logr.Logger
 }
 
-// NewHandler builds a Handler over lister.
-func NewHandler(lister *Lister, log logr.Logger) *Handler {
-	return &Handler{lister: lister, log: log}
+// NewHandler builds a Handler whose requests answer within deadline.
+func NewHandler(lister *Lister, deadline time.Duration, log logr.Logger) *Handler {
+	return &Handler{lister: lister, deadline: deadline, log: log}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -78,17 +83,20 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), h.deadline)
+	defer cancel()
+
 	namespace := r.Header.Get(NamespaceHeader)
 	if errMsg := validateNamespace(namespace); errMsg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid_gateway_namespace", errMsg)
 		return
 	}
 
-	managed, err := h.lister.NamespaceManaged(r.Context(), namespace)
+	managed, err := h.lister.NamespaceManaged(ctx, namespace)
 	if err != nil {
 		h.log.Error(err, "resolve workload namespace", "namespace", namespace)
 		writeError(w, http.StatusServiceUnavailable, "service_unavailable", "models_api_unavailable",
-			"The model registry is temporarily unavailable. Please retry.")
+			"Model discovery is temporarily unavailable. Please retry.")
 		return
 	}
 	if !managed {
@@ -104,29 +112,31 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, id string) {
 	}
 
 	if id == "" {
-		h.list(w, r, namespace)
+		h.list(ctx, w, namespace)
 		return
 	}
-	h.retrieve(w, r, namespace, id)
+	h.retrieve(ctx, w, namespace, id)
 }
 
-func (h *Handler) list(w http.ResponseWriter, r *http.Request, namespace string) {
-	models, err := h.lister.List(r.Context(), namespace)
+func (h *Handler) list(ctx context.Context, w http.ResponseWriter, namespace string) {
+	models, err := h.lister.List(ctx, namespace)
 	if err != nil {
 		h.log.Error(err, "list models", "namespace", namespace)
 		writeError(w, http.StatusServiceUnavailable, "service_unavailable", "models_api_unavailable",
-			"The model registry is temporarily unavailable. Please retry.")
+			"Model discovery is temporarily unavailable. Please retry.")
 		return
 	}
 	writeJSON(w, http.StatusOK, ModelList{Object: objectList, Data: models})
 }
 
-func (h *Handler) retrieve(w http.ResponseWriter, r *http.Request, namespace, id string) {
-	model, found, err := h.lister.Get(r.Context(), namespace, id)
+// retrieve answers 404 both for an unknown ID and for a known deployment that
+// is not currently proven serving, matching what the listing shows.
+func (h *Handler) retrieve(ctx context.Context, w http.ResponseWriter, namespace, id string) {
+	model, found, err := h.lister.Get(ctx, namespace, id)
 	if err != nil {
 		h.log.Error(err, "get model", "namespace", namespace, "model", id)
 		writeError(w, http.StatusServiceUnavailable, "service_unavailable", "models_api_unavailable",
-			"The model registry is temporarily unavailable. Please retry.")
+			"Model discovery is temporarily unavailable. Please retry.")
 		return
 	}
 	if !found {

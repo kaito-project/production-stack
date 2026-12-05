@@ -114,8 +114,9 @@ var _ = Describe("Model-Based Routing", Ordered, utils.GinkgoLabelRouting, func(
 
 	Context("Model discovery", utils.GinkgoLabelModelDiscovery, func() {
 		// The namespace's Gateway routes /v1/models to the cluster-wide
-		// productionstack-status-reporter, which aggregates the InferenceSets
-		// registered in this namespace. Without those routes a bodyless GET
+		// productionstack-status-reporter, which lists the InferenceSets in
+		// this namespace whose leader pods report them as served at request
+		// time. Without those routes a bodyless GET
 		// gets no X-Gateway-Model-Name from BBR and falls through to the
 		// catch-all's misleading 400 invalid_request_body.
 		listModels := func() (*utils.ModelList, error) {
@@ -130,25 +131,26 @@ var _ = Describe("Model-Based Routing", Ordered, utils.GinkgoLabelRouting, func(
 			return utils.ParseModelList(resp)
 		}
 
-		It("should list every model registered in the namespace", func() {
-			var list *utils.ModelList
-			Eventually(func() error {
-				l, err := listModels()
-				if err != nil {
-					return err
-				}
-				list = l
-				return nil
-			}, 60*time.Second, 2*time.Second).Should(Succeed())
-
-			Expect(list.Object).To(Equal("list"))
-
+		It("should list every serving model in the namespace", func() {
 			// Scoped to this case's namespace: models deployed by other cases
 			// must never appear here.
 			want := append([]string(nil), modelNames...)
 			sort.Strings(want)
-			Expect(list.IDs()).To(Equal(want),
+
+			// The listing is live, so a probe that fails transiently yields a
+			// 200 without that model; poll until the exact set converges.
+			var list *utils.ModelList
+			Eventually(func() ([]string, error) {
+				l, err := listModels()
+				if err != nil {
+					return nil, err
+				}
+				list = l
+				return l.IDs(), nil
+			}, 60*time.Second, 2*time.Second).Should(Equal(want),
 				"listing must contain exactly this namespace's models, sorted by id")
+
+			Expect(list.Object).To(Equal("list"))
 
 			for _, m := range list.Data {
 				Expect(m.Object).To(Equal("model"))
@@ -159,19 +161,28 @@ var _ = Describe("Model-Based Routing", Ordered, utils.GinkgoLabelRouting, func(
 		})
 
 		It("should serve each model individually and agree with the listing", func() {
-			list, err := listModels()
-			Expect(err).NotTo(HaveOccurred())
+			want := append([]string(nil), modelNames...)
+			sort.Strings(want)
 
-			for _, listed := range list.Data {
-				resp, err := utils.SendModels(caseGateway, utils.ModelRetrievePath(listed.ID))
-				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			// Both calls probe live, so poll until the listing is complete and
+			// every retrieve agrees with it.
+			Eventually(func(g Gomega) {
+				list, err := listModels()
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(list.IDs()).To(Equal(want))
 
-				got, err := utils.ParseModel(resp)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(*got).To(Equal(listed),
-					"retrieve must return the same object the listing carries for %s", listed.ID)
-			}
+				for _, listed := range list.Data {
+					resp, err := utils.SendModels(caseGateway, utils.ModelRetrievePath(listed.ID))
+					g.Expect(err).NotTo(HaveOccurred())
+					defer resp.Body.Close()
+					g.Expect(resp.StatusCode).To(Equal(http.StatusOK))
+
+					got, err := utils.ParseModel(resp)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(*got).To(Equal(listed),
+						"retrieve must return the same object the listing carries for %s", listed.ID)
+				}
+			}, 60*time.Second, 2*time.Second).Should(Succeed())
 		})
 
 		It("should return 404 model_not_found for an unknown model id", func() {
@@ -200,7 +211,7 @@ var _ = Describe("Model-Based Routing", Ordered, utils.GinkgoLabelRouting, func(
 			Expect(err).NotTo(HaveOccurred())
 			defer resp.Body.Close()
 			Expect(resp.StatusCode).NotTo(Equal(http.StatusOK),
-				"/v1/modelsfoo must not be answered by the model registry")
+				"/v1/modelsfoo must not be answered by model discovery")
 		})
 	})
 

@@ -129,6 +129,14 @@ type Config struct {
 	// disables the endpoint.
 	ModelsAPIBindAddress string
 
+	// ModelsAPIProbe* configure the models API's leader-pod probes.
+	ModelsAPIProbePort    int
+	ModelsAPIProbeTimeout time.Duration
+	// ModelsAPIDeadline bounds a whole models-API request; keep it below the
+	// Gateway route timeout, or clients get a Gateway timeout, not a list.
+	ModelsAPIDeadline          time.Duration
+	ModelsAPIMaxInflightProbes int
+
 	// StartupGracePeriod is the window during which transient startup states
 	// are not surfaced as Warning events. Findings are withheld while the
 	// backing resource (or condition transition) is younger than this window
@@ -172,6 +180,11 @@ func DefaultConfig() Config {
 		EventRefreshInterval:  5 * time.Minute,
 		StartupGracePeriod:    60 * time.Second,
 		ModelsAPIBindAddress:  ":8082",
+		// 5000 is KAITO's inference-server container port.
+		ModelsAPIProbePort:         5000,
+		ModelsAPIProbeTimeout:      2 * time.Second,
+		ModelsAPIDeadline:          5 * time.Second,
+		ModelsAPIMaxInflightProbes: 32,
 	}
 }
 
@@ -189,6 +202,25 @@ func (c Config) Validate() error {
 	}
 	if c.WeightDownload.MinMBps <= 0 {
 		return fmt.Errorf("weight-download threshold must be positive, got %v MB/s", c.WeightDownload.MinMBps)
+	}
+	if c.ModelsAPIBindAddress != "" {
+		return c.validateModelsAPI()
+	}
+	return nil
+}
+
+func (c Config) validateModelsAPI() error {
+	if c.ModelsAPIProbePort <= 0 || c.ModelsAPIProbePort > 65535 {
+		return fmt.Errorf("models API probe port must be in [1, 65535], got %d", c.ModelsAPIProbePort)
+	}
+	if c.ModelsAPIProbeTimeout <= 0 {
+		return fmt.Errorf("models API probe timeout must be positive, got %s", c.ModelsAPIProbeTimeout)
+	}
+	if c.ModelsAPIDeadline <= 0 {
+		return fmt.Errorf("models API deadline must be positive, got %s", c.ModelsAPIDeadline)
+	}
+	if c.ModelsAPIMaxInflightProbes <= 0 {
+		return fmt.Errorf("models API max in-flight probes must be positive, got %d", c.ModelsAPIMaxInflightProbes)
 	}
 	return nil
 }

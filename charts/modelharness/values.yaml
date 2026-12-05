@@ -114,7 +114,8 @@ bbr:
 # modelsAPI routes the OpenAI model-discovery endpoints (`GET /v1/models`
 # and `GET /v1/models/{id}`) from THIS namespace's Gateway to the
 # cluster-wide productionstack-status-reporter, which answers with the
-# InferenceSets registered in this namespace.
+# InferenceSets in this namespace that are serving at request time (it probes
+# each deployment's leader pods, bounded by its own deadline).
 #
 # The route is the harness-owned `models-api` HTTPRoute
 # (templates/httproute-models.yaml, templates/azure/httproute-models.yaml),
@@ -138,8 +139,10 @@ modelsAPI:
   serviceNamespace: kube-system
   servicePort: 8082
   # Request timeout for the discovery route (HTTPRoute `timeouts.request`,
-  # a Gateway API duration such as `10s`). The reporter answers from an
-  # in-memory informer cache, so this only has to cover a cold start.
+  # a Gateway API duration such as `10s`). Keep it above the reporter's probe
+  # deadline (productionstack chart value
+  # `productionstack-status-reporter.modelsAPI.probe.deadlineSeconds`, 5 by
+  # default) so a slow probe yields a partial listing, not a Gateway timeout.
   timeout: 10s
 
 # cors configures browser cross-origin access to the public OpenAI-compatible
