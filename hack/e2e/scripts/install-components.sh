@@ -180,10 +180,13 @@ prepare_model_streaming() {
       --yes --output none
   fi
   echo "  Creating model mirror storage account ${storage_account}"
+  # New accounts already default to false, but an Azure Policy on the E2E subscription denies a
+  # create request that does not set allowBlobPublicAccess explicitly.
   az storage account create --subscription "${subscription}" \
     --resource-group "${RESOURCE_GROUP}" --name "${storage_account}" \
     --location "${LOCATION}" --sku Premium_LRS --kind BlockBlobStorage \
-    --https-only true --allow-shared-key-access false --output none
+    --https-only true --allow-shared-key-access false --allow-blob-public-access false \
+    --output none
   echo "  Creating streaming identity ${identity_name}"
   identity_json=$(retry_azure_identity_not_found identity create --subscription "${subscription}" \
     --resource-group "${RESOURCE_GROUP}" --name "${identity_name}" --output json)
