@@ -177,6 +177,84 @@ def test_stop_reason_on_non_terminal_chunk_fails_closed(finish_fields):
         stream.finish()
 
 
+def test_characterizes_string_stop_reason_rejection():
+    stream = GuardrailStream.from_policy(make_policy("redact"), sse_output=True)
+    assert stream.feed(make_content_event("secret")).chunks == ()
+    terminal = build_sse_data_chunk({
+        "choices": [{
+            "index": 0, "delta": {}, "finish_reason": "stop", "stop_reason": "END",
+        }],
+    }).encode()
+    with pytest.raises(GuardrailStreamError, match="stop_reason"):
+        stream.feed(terminal + DONE)
+    assert stream.closed
+    with pytest.raises(RuntimeError, match="closed"):
+        stream.finish()
+
+
+@pytest.mark.parametrize("presence", ["missing", "null", "value"])
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("reasoning", "secret"),
+        ("reasoning_content", "secret"),
+        ("tool_calls", []),
+        ("function_call", {}),
+        ("refusal", "secret"),
+        ("audio", {}),
+    ],
+)
+def test_characterizes_sse_delta_field_presence(field, value, presence):
+    delta = {"content": "hello"}
+    if presence != "missing":
+        delta[field] = None if presence == "null" else value
+    wire = build_sse_data_chunk({
+        **RESPONSE_METADATA,
+        "choices": [{"index": 0, "delta": delta}],
+    }).encode() + DONE
+    stream = GuardrailStream.from_policy(make_policy(), sse_output=True)
+    if presence == "missing":
+        pending = stream.feed(wire)
+        received = "".join(pending.chunks + stream.finish().chunks).encode()
+        assert extract_stream_text(received) == "hello"
+        assert received.endswith(DONE)
+    else:
+        assert stream.feed(make_content_event("pending")).chunks == ()
+        with pytest.raises(GuardrailStreamError, match="Unsupported non-text"):
+            stream.feed(wire)
+        assert stream.closed
+        with pytest.raises(RuntimeError, match="closed"):
+            stream.finish()
+
+
+@pytest.mark.parametrize("presence", ["missing", "null", "value"])
+@pytest.mark.parametrize(
+    "field, value", [("logprobs", {}), ("token_ids", []), ("weight_versions", [])]
+)
+def test_characterizes_sse_choice_metadata_presence(field, value, presence):
+    choice = {"index": 0, "delta": {"content": "hello"}, "finish_reason": "stop"}
+    if presence != "missing":
+        choice[field] = None if presence == "null" else value
+    wire = build_sse_data_chunk({
+        **RESPONSE_METADATA, "choices": [choice],
+    }).encode() + DONE
+    stream = GuardrailStream.from_policy(make_policy(), sse_output=True)
+    if presence == "missing" or (presence == "null" and field != "weight_versions"):
+        pending = stream.feed(wire)
+        received = "".join(pending.chunks + stream.finish().chunks).encode()
+        payloads = parse_sse_payloads(received)
+        assert extract_stream_text(received) == "hello"
+        assert all(field not in item["choices"][0] for item in payloads)
+        assert received.endswith(DONE)
+    else:
+        assert stream.feed(make_content_event("pending")).chunks == ()
+        with pytest.raises(GuardrailStreamError):
+            stream.feed(wire)
+        assert stream.closed
+        with pytest.raises(RuntimeError, match="closed"):
+            stream.finish()
+
+
 def test_block_at_eof_discards_sse_text_finish_and_done():
     stream = GuardrailStream.from_policy(make_policy(), sse_output=True)
     terminal = build_sse_data_chunk({
