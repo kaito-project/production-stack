@@ -58,9 +58,11 @@ const (
 	scalingPressureConcurrency = 40
 
 	// Concurrency for below-threshold workload. It fits within
-	// max-num-seqs, so the queue stays strictly below the gauge
-	// down-threshold=1 and scale-down converges back to the baseline.
-	scalingSubThresholdConcurrency = 4
+	// max-num-seqs, so the steady-state queue is empty and scale-down
+	// converges back to the baseline. A sample of the waiting gauge can still
+	// count every request vLLM has not scheduled yet, so the concurrency stays
+	// below the up-threshold=3 that H1 holds the queue under.
+	scalingSubThresholdConcurrency = 2
 
 	// Longer, back-to-back generations keep the pool active during scale-down
 	// without filling the five running slots or building a waiting queue.
