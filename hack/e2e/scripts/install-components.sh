@@ -127,8 +127,10 @@ prepare_managed_kaito_crds() {
   KAITO_HELM_ARGS+=(--skip-crds)
 }
 
-retry_azure_identity_not_found() {
-  local attempt output exit_code
+# retry_az_on_error retries `az` up to 6 times, attempt*delay seconds apart, while its error matches pattern.
+retry_az_on_error() {
+  local pattern="$1" delay="$2" reason="$3" attempt output exit_code
+  shift 3
   for attempt in 1 2 3 4 5 6; do
     if output=$(az "$@" --only-show-errors 2>&1); then
       printf '%s\n' "${output}"
@@ -137,12 +139,22 @@ retry_azure_identity_not_found() {
       exit_code=$?
     fi
     printf '%s\n' "${output}" >&2
-    if ! grep -Eq '^ERROR: \((Resource)?NotFound\)' <<< "${output}" || [[ "${attempt}" == 6 ]]; then
+    if ! grep -Eq "${pattern}" <<< "${output}" || [[ "${attempt}" == 6 ]]; then
       return "${exit_code}"
     fi
-    echo "Identity operation not yet available (attempt ${attempt}/6); retrying in $((attempt * 10))s..." >&2
-    sleep "$((attempt * 10))"
+    echo "${reason} (attempt ${attempt}/6); retrying in $((attempt * delay))s..." >&2
+    sleep "$((attempt * delay))"
   done
+}
+
+retry_azure_identity_not_found() {
+  retry_az_on_error '^ERROR: \((Resource)?NotFound\)' 10 "Identity operation not yet available" "$@"
+}
+
+# AKS rejects a cluster update while another operation, such as its own post-create add-on update, runs.
+retry_aks_operation_in_progress() {
+  retry_az_on_error '^ERROR: \(OperationNotAllowed\) .*in-progress' 60 \
+    "Another operation is in progress on the cluster" "$@"
 }
 
 prepare_model_streaming() {
@@ -155,11 +167,18 @@ prepare_model_streaming() {
   storage_account="kaitomm$(printf '%s' "${CLUSTER_NAME}" | openssl dgst -sha256 | awk '{print substr($NF,1,16)}')"
 
   echo "=== Preparing ModelMirror and ModelStreaming (${namespace}) ==="
-  echo "  Enabling Blob CSI, OIDC issuer, and workload identity"
-  az aks update --subscription "${subscription}" \
-    --resource-group "${RESOURCE_GROUP}" --name "${CLUSTER_NAME}" \
-    --enable-blob-driver --enable-oidc-issuer --enable-workload-identity \
-    --yes --only-show-errors --output none
+  # setup-cluster.sh enables these at create time; only a cluster created without them is updated.
+  if [[ "$(az aks show --subscription "${subscription}" \
+      --resource-group "${RESOURCE_GROUP}" --name "${CLUSTER_NAME}" --output tsv \
+      --query 'storageProfile.blobCsiDriver.enabled && oidcIssuerProfile.enabled && securityProfile.workloadIdentity.enabled')" == "true" ]]; then
+    echo "  Blob CSI, OIDC issuer, and workload identity already enabled"
+  else
+    echo "  Enabling Blob CSI, OIDC issuer, and workload identity"
+    retry_aks_operation_in_progress aks update --subscription "${subscription}" \
+      --resource-group "${RESOURCE_GROUP}" --name "${CLUSTER_NAME}" \
+      --enable-blob-driver --enable-oidc-issuer --enable-workload-identity \
+      --yes --output none
+  fi
   echo "  Creating model mirror storage account ${storage_account}"
   az storage account create --subscription "${subscription}" \
     --resource-group "${RESOURCE_GROUP}" --name "${storage_account}" \

@@ -31,6 +31,9 @@
 #                            karpenter, the cluster is created with OIDC issuer
 #                            and Workload Identity so the self-managed Karpenter
 #                            Helm install can federate credentials.
+#   E2E_MODEL_STREAMING   — true also creates the cluster with the Blob CSI
+#                           driver, OIDC issuer and Workload Identity that the
+#                           ModelMirror/ModelStreaming setup needs (default: false)
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -145,7 +148,18 @@ run_provider_hook configure_cluster
 # fabricates fake nodes and needs no federated Azure credentials.
 # --node-provisioning-mode Auto is intentionally NOT set — it enables AKS-managed
 # NAP, which conflicts with the self-managed Karpenter Helm install.
+WORKLOAD_IDENTITY=false
 if [[ "${NODE_PROVISIONER}" == "karpenter" && "${ENABLE_NODE_MOCKER}" != "true" ]]; then
+  WORKLOAD_IDENTITY=true
+fi
+# ModelMirror/ModelStreaming mount weights through the Blob CSI driver with a
+# federated identity. Enabling them here avoids a later `az aks update`, which
+# AKS rejects while the add-on operation it starts after create is running.
+if [[ "${E2E_MODEL_STREAMING:-false}" == "true" ]]; then
+  EXTRA_AKS_ARGS+=(--enable-blob-driver)
+  WORKLOAD_IDENTITY=true
+fi
+if [[ "${WORKLOAD_IDENTITY}" == "true" ]]; then
   EXTRA_AKS_ARGS+=(--enable-oidc-issuer --enable-workload-identity)
 fi
 
