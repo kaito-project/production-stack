@@ -234,6 +234,10 @@ prepare_model_streaming() {
     --set featureGates.ModelStreaming=true
     --set "defaultModelMirrorStorageClass=${storage_class}"
     --set "defaultStreamingServiceAccount=${service_account}"
+    # KAITO's default 2-CPU download request often fits no node of the nightly 4-vCPU pool once
+    # the stack is installed. Setting only the request also caps the limit at 1, so keep it at 4.
+    --set modelMirrorDownloadCPU=1
+    --set modelMirrorDownloadCPULimit=4
   )
 }
 
