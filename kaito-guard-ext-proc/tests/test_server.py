@@ -317,6 +317,15 @@ async def test_reasoning_blocks_whole_response_after_content_redaction(choice_in
 
 
 @pytest.mark.asyncio
+async def test_characterizes_buffered_fields_are_not_concatenated():
+    document = json.loads(chat_body("se"))
+    document["choices"][0]["message"]["reasoning"] = "cret"
+    async with processor(make_policy()) as stub:
+        _, result = await exchange(stub, json.dumps(document).encode())
+    assert result == pb.ProcessingResponse(response_body=pb.BodyResponse())
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "reasoning",
     [42, True, [], ["private-model-text"], {"text": "private-model-text"}],
