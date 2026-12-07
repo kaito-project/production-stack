@@ -259,6 +259,36 @@ spec:
       {{- with .Values.config }}
       config: {{ . | quote }}
       {{- end }}
+      {{- /*
+      Sorted by name because KAITO rejects any adapter change after create,
+      so reordering lora.adapters in values must not count as one.
+      */}}
+      {{- with (.Values.lora).adapters }}
+      {{- $byName := dict }}
+      {{- range $adapter := . }}
+      {{- if hasKey $byName $adapter.name }}
+      {{- fail (printf "modeldeployment: lora.adapters has a duplicate name %q" $adapter.name) }}
+      {{- end }}
+      {{- $_ := set $byName $adapter.name $adapter }}
+      {{- end }}
+      adapters:
+      {{- range $adapterName := keys $byName | sortAlpha }}
+      {{- $adapter := get $byName $adapterName }}
+        - source:
+            name: {{ $adapterName | quote }}
+            {{- with $adapter.image }}
+            image: {{ . | quote }}
+            {{- end }}
+            {{- with $adapter.imagePullSecrets }}
+            imagePullSecrets:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+            {{- with $adapter.volumeSource }}
+            volumeSource:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      {{- end }}
+      {{- end }}
   {{- if (.Values.autoUpgrade).enabled }}
   autoUpgrade:
     enabled: true

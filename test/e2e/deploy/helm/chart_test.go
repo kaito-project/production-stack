@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -717,9 +718,122 @@ func renderModelDeployment(t *testing.T, values ...string) ([]byte, error) {
 			args = append(args, "--set-string", v)
 			continue
 		}
+		if v, ok := strings.CutPrefix(value, "json:"); ok {
+			args = append(args, "--set-json", v)
+			continue
+		}
 		args = append(args, "--set", value)
 	}
 	return exec.Command("helm", args...).CombinedOutput()
+}
+
+// TestModelDeploymentLoRAAdapters pins how lora.adapters renders into the
+// InferenceSet: none by default, and otherwise one KAITO adapter per entry,
+// sorted by name so that reordering the values is not an adapter change, which
+// KAITO rejects after create.
+func TestModelDeploymentLoRAAdapters(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is required for chart rendering tests")
+	}
+	pvc := &corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "adapters-medical"}}
+	// KAITO's AdapterSpec and DataSource JSON fields, without importing the KAITO
+	// API module and its dependencies.
+	type dataSource struct {
+		Name             string               `json:"name"`
+		Image            string               `json:"image,omitempty"`
+		ImagePullSecrets []string             `json:"imagePullSecrets,omitempty"`
+		Volume           *corev1.VolumeSource `json:"volumeSource,omitempty"`
+	}
+	type adapterSpec struct {
+		Source *dataSource `json:"source,omitempty"`
+	}
+	for _, tt := range []struct {
+		name   string
+		values []string
+		want   []adapterSpec
+	}{
+		{name: "none by default"},
+		{
+			name: "sorted by name",
+			values: []string{`json:lora.adapters=[
+				{"name":"medical","volumeSource":{"persistentVolumeClaim":{"claimName":"adapters-medical"}}},
+				{"name":"legal","image":"myacr.azurecr.io/adapters/legal:v1","imagePullSecrets":["acr-pull"]},
+				{"name":"finance","image":"myacr.azurecr.io/adapters/finance:v1"}]`},
+			want: []adapterSpec{
+				{Source: &dataSource{Name: "finance", Image: "myacr.azurecr.io/adapters/finance:v1"}},
+				{Source: &dataSource{Name: "legal", Image: "myacr.azurecr.io/adapters/legal:v1", ImagePullSecrets: []string{"acr-pull"}}},
+				{Source: &dataSource{Name: "medical", Volume: pvc}},
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := renderModelDeployment(t, tt.values...)
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, output)
+			}
+			var is struct {
+				Spec struct {
+					Template struct {
+						Inference struct {
+							Adapters []adapterSpec `json:"adapters"`
+						} `json:"inference"`
+					} `json:"template"`
+				} `json:"spec"`
+			}
+			if err := yaml.Unmarshal(output, &is); err != nil {
+				t.Fatalf("decode InferenceSet: %v\n%s", err, output)
+			}
+			if got := is.Spec.Template.Inference.Adapters; !equality.Semantic.DeepEqual(got, tt.want) {
+				t.Errorf("adapters = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestModelDeploymentLoRAAdapterValidation pins the adapter rules the chart
+// enforces at render time, before KAITO sees the InferenceSet.
+func TestModelDeploymentLoRAAdapterValidation(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is required for chart rendering tests")
+	}
+	adapters := func(n int, name func(int) string) string {
+		var entries []string
+		for i := range n {
+			entries = append(entries, fmt.Sprintf(`{"name":%q,"image":"img"}`, name(i)))
+		}
+		return "json:lora.adapters=[" + strings.Join(entries, ",") + "]"
+	}
+	// KAITO's limits: 10 adapters, and docker-config-<name>-inference-adapter
+	// must fit in 63 characters.
+	output, err := renderModelDeployment(t, adapters(10, func(i int) string { return fmt.Sprintf("%s%02d", strings.Repeat("a", 29), i) }))
+	if err != nil {
+		t.Fatalf("10 adapters with 31-character names must render: %v\n%s", err, output)
+	}
+
+	for _, tt := range []struct {
+		name  string
+		value string
+	}{
+		{"more than 10 adapters", adapters(11, func(i int) string { return fmt.Sprintf("a%d", i) })},
+		{"name longer than 31 characters", adapters(1, func(int) string { return strings.Repeat("a", 32) })},
+		{"name not a DNS-1123 label", `json:lora.adapters=[{"name":"Legal","image":"img"}]`},
+		{"duplicate names", `json:lora.adapters=[{"name":"legal","image":"img"},{"name":"legal","image":"img2"}]`},
+		{"no source", `json:lora.adapters=[{"name":"legal"}]`},
+		{"empty image", `json:lora.adapters=[{"name":"legal","image":""}]`},
+		{"image and volumeSource", `json:lora.adapters=[{"name":"legal","image":"img","volumeSource":{"nfs":{"server":"s","path":"/p"}}}]`},
+		{"hostPath volume", `json:lora.adapters=[{"name":"legal","volumeSource":{"hostPath":{"path":"/"}}}]`},
+		{"two volume types", `json:lora.adapters=[{"name":"legal","volumeSource":{"nfs":{"server":"s","path":"/p"},"csi":{"driver":"d"}}}]`},
+		{"imagePullSecrets without image", `json:lora.adapters=[{"name":"legal","volumeSource":{"nfs":{"server":"s","path":"/p"}},"imagePullSecrets":["acr-pull"]}]`},
+		{"unsupported strength", `json:lora.adapters=[{"name":"legal","image":"img","strength":"0.5"}]`},
+		{"unknown lora key", `json:lora.adapter=[{"name":"legal","image":"img"}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := renderModelDeployment(t, tt.value)
+			if err == nil || !strings.Contains(string(output), "adapter") {
+				t.Fatalf("expected an adapter validation error, got %v\n%s", err, output)
+			}
+		})
+	}
 }
 
 // TestModelHarnessOutageReplyMappers pins the attribution contract of the
