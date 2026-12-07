@@ -31,6 +31,11 @@ func TestValidate(t *testing.T) {
 		"zero window":                          func(c *Config) { c.WeightDownload.WindowDuration = 0 },
 		"zero threshold":                       func(c *Config) { c.WeightDownload.MinMBps = 0 },
 		"zero resync":                          func(c *Config) { c.ResyncInterval = 0 },
+		"zero probe port":                      func(c *Config) { c.ModelsAPIProbePort = 0 },
+		"probe port out of range":              func(c *Config) { c.ModelsAPIProbePort = 65536 },
+		"zero probe timeout":                   func(c *Config) { c.ModelsAPIProbeTimeout = 0 },
+		"negative deadline":                    func(c *Config) { c.ModelsAPIDeadline = -time.Second },
+		"zero in-flight cap":                   func(c *Config) { c.ModelsAPIMaxInflightProbes = 0 },
 	}
 	for name, mutate := range cases {
 		c := DefaultConfig()
@@ -38,5 +43,17 @@ func TestValidate(t *testing.T) {
 		if err := c.Validate(); err == nil {
 			t.Errorf("%s: want a validation error", name)
 		}
+	}
+}
+
+// The probe knobs only matter when the endpoint runs, so a disabled models API
+// must not fail startup over them.
+func TestValidateIgnoresProbeSettingsWhenModelsAPIDisabled(t *testing.T) {
+	c := DefaultConfig()
+	c.ModelsAPIBindAddress = ""
+	c.ModelsAPIProbeTimeout = 0
+	c.ModelsAPIMaxInflightProbes = 0
+	if err := c.Validate(); err != nil {
+		t.Fatalf("disabled models API must not validate probe settings: %v", err)
 	}
 }
