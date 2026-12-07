@@ -46,6 +46,11 @@ gets the EPP's `400` instead of reaching a model server.
 | `model`                   | required | `""`                                                                 | Preset model name. Used only as `spec.template.inference.preset.name`.                     |
 | `config`                  | optional | `""`                                                                 | Name of a ConfigMap in the deployment namespace containing custom inference arguments. Rendered as `spec.template.inference.config`. |
 | `modelAccessSecret`       | optional | `""`                                                                 | Name of a Secret containing Hugging Face model access credentials. Rendered as `spec.template.inference.preset.presetOptions.modelAccessSecret`. |
+| `lora.adapters`           | optional | `[]`                                                                 | Up to 10 LoRA adapters served on top of the base model, rendered as `spec.template.inference.adapters` sorted by name. Cannot be changed after install. See [LoRA adapters](#lora-adapters). |
+| `lora.adapters[].name`    | required | _none_                                                               | Adapter name: a DNS-1123 label of at most 31 characters, unique in the list. Served as the model ID `<name>/<adapter name>`. |
+| `lora.adapters[].image`   | one source required | _none_                                                    | Image holding the adapter files under `/data`. Set exactly one of `image` and `volumeSource`. |
+| `lora.adapters[].imagePullSecrets` | optional | `[]`                                                      | Names of Secrets used to pull `image`. Only allowed with `image`. |
+| `lora.adapters[].volumeSource` | one source required | _none_                                               | Kubernetes `VolumeSource` holding the adapter files. Must be exactly one of `persistentVolumeClaim`, `csi`, `azureFile` or `nfs`. |
 | `instanceType`            | optional | `Standard_NV36ads_A10_v5`                                            | VM instance type for the underlying nodes. Set `""` to omit `spec.template.resource.instanceType`. Required with node auto-provisioning; optional on BYO-node clusters (KAITO `nodeProvisioner=byo`), where it restricts GPU nodes to `node.kubernetes.io/instance-type=<instanceType>`. |
 | `nodeLabelSelector`       | optional | `{}`                                                                 | GPU node [LabelSelector](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#resources-that-support-set-based-requirements) (`matchLabels` / `matchExpressions`), rendered as `spec.template.resource.labelSelector`. Empty omits it: with node auto-provisioning it inherits `spec.labelSelector`; on BYO-node clusters GPU nodes are auto-selected. Requires a KAITO release with kaito-project/kaito#2444 (v0.13.0+); older CRDs silently drop the field. |
 | `replicas`                | optional | _empty_                                                              | InferenceSet replicas (`spec.replicas`). Empty leaves `spec.replicas` unset (CRD default `1`; with `enableScaling=true`, KEDA moves it into `[minReplicas, maxReplicas]`). When set with `enableScaling=true` it must lie within `[minReplicas, maxReplicas]` and is re-applied only when its value changes (see [Replica ownership](#replica-ownership)). |
@@ -310,6 +315,45 @@ helm install qwen ./charts/modeldeployment \
 > feature gate to be enabled on the KAITO controller (off by default).
 > This chart value only opts the individual InferenceSet in; without the
 > feature gate the controller ignores `spec.autoUpgrade`.
+
+## LoRA adapters
+
+`lora.adapters` declares LoRA adapters that KAITO loads into vLLM next to the
+base model. vLLM serves each adapter as the model ID `<name>/<adapter name>`;
+the base model keeps the ID `<name>`. For example, with `name=qwen`:
+
+```yaml
+lora:
+  adapters:
+    - name: legal                                 # served as qwen/legal
+      image: myacr.azurecr.io/adapters/legal:v1   # adapter files under /data
+      imagePullSecrets: [acr-pull]
+    - name: medical                               # served as qwen/medical
+      volumeSource:
+        persistentVolumeClaim:
+          claimName: adapters-medical
+```
+
+The chart rejects at render time: more than 10 adapters, a name that isn't a
+DNS-1123 label of at most 31 characters, duplicate names, an adapter without
+exactly one of `image` and `volumeSource`, `imagePullSecrets` without `image`,
+a volume type other than `persistentVolumeClaim`, `csi`, `azureFile` or `nfs`,
+and unknown keys such as `strength` or `urls`.
+
+Adapters can't be changed after install: KAITO rejects any change to the
+InferenceSet's adapters. To change them, `helm uninstall` the deployment and
+install it again; the base model is unavailable until the new pods have
+loaded it. Reordering `lora.adapters` doesn't count as a change, because the
+chart renders adapters sorted by name.
+
+> **Note:** adapters require a KAITO release with
+> kaito-project/kaito#2586. Older releases serve adapters under their bare
+> names and let them change in place.
+>
+> The gateway doesn't route adapter IDs yet: the HTTPRoute matches only
+> `<name>`, so a request for `<name>/<adapter name>` gets the gateway's
+> `404 model_not_found`. Adapter routing is tracked in
+> [#295](https://github.com/kaito-project/production-stack/issues/295).
 
 ## Compatibility note
 

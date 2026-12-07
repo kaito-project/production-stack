@@ -84,6 +84,59 @@
       "type": "string",
       "description": "Name of a Kubernetes Secret containing the models access credentials for huggingface. Optional."
     },
+    "lora": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "LoRA adapters served on top of the base model, rendered as spec.template.inference.adapters. vLLM serves each adapter as the model ID `<name>/<adapter name>`. Adapters cannot be changed after install.",
+      "properties": {
+        "adapters": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "At most 10 adapters (KAITO's limit); empty serves the base model only. Names must be unique, which the template checks because JSON Schema cannot.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 31,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "description": "Adapter name, a DNS-1123 label. At most 31 characters so KAITO's `docker-config-<name>-inference-adapter` volume name fits in 63."
+              },
+              "image": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Image holding the adapter files under /data."
+              },
+              "imagePullSecrets": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "description": "Names of Secrets used to pull `image`."
+              },
+              "volumeSource": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "persistentVolumeClaim": {"type": "object"},
+                  "csi": {"type": "object"},
+                  "azureFile": {"type": "object"},
+                  "nfs": {"type": "object"}
+                },
+                "description": "Kubernetes VolumeSource holding the adapter files: exactly one of the types KAITO accepts for adapters (persistentVolumeClaim, csi, azureFile, nfs); hostPath and the rest are rejected."
+              }
+            },
+            "oneOf": [
+              {"required": ["image"]},
+              {"required": ["volumeSource"]}
+            ],
+            "dependencies": {"imagePullSecrets": ["image"]}
+          }
+        }
+      }
+    },
     "instanceType": {
       "type": "string",
       "description": "VM instance type used for the underlying GPU nodes. Empty omits spec.template.resource.instanceType. Required with node auto-provisioning; optional on BYO-node clusters (KAITO nodeProvisioner=byo), where it restricts GPU nodes to node.kubernetes.io/instance-type=<instanceType>."
