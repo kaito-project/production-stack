@@ -106,7 +106,27 @@ asyncio.run(serve(policy=policy))
 Tests can pass the same policy directly to `ExternalProcessorServicer(policy)`.
 Scanner construction is checked before starting the server; invalid policies or
 construction errors fail startup rather than disabling protection. The CLI
-loads a local JSON policy file.
+loads a local JSON policy file and polls its contents every second. Valid updates
+are applied without restarting the server, after strict JSON/configuration
+validation and successful scanner construction for the startup mode (including
+streaming support for SSE). Invalid updates, scanner construction failures, and
+temporarily unreadable or missing files are logged and leave the last valid
+policy active; they never disable scanning.
+
+Each `Process` call takes one policy snapshot at entry. In-flight JSON responses
+and SSE streams keep that snapshot, including its block message, while new calls
+use the latest valid policy. Each SSE stream still builds its own scanners and
+window; no mutable stream state is shared. Policies injected directly in Python
+remain static unless a file-backed `ext_proc.policy_reload.PolicyStore` is passed
+as `policy_store` to `serve`.
+
+The poller reopens the configured path on every check, so Kubernetes ConfigMap
+symlink switches are detected. One second is the check interval, not a guarantee
+that Kubernetes propagates mounted ConfigMap updates within one second. Mount
+the ConfigMap directory rather than a `subPath` file, which Kubernetes does not
+update. The background task is cancelled and awaited when the server stops.
+Response-body mode remains fixed at startup; policy reload does not switch
+between `BUFFERED` and `STREAMED`. No file-watching dependency is required.
 
 Configure Envoy's ext_proc filter with `failure_mode_allow: false`,
 `allow_mode_override: false`, and these processing modes:
