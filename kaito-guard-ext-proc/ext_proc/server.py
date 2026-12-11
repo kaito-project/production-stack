@@ -3,7 +3,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from pathlib import Path
 
 import grpc
@@ -18,25 +18,17 @@ from guardrail_core.buffered import scan_policy_output
 
 from ext_proc.guardrail_stream import GuardrailStream
 from ext_proc.policy import GuardrailPolicyConfig
+from ext_proc.policy_reload import (
+    PolicyStore,
+    _reject_json_constant,
+    _unique_json_object,
+)
 
 logger = logging.getLogger(__name__)
 
 pb = external_processor_pb2
 ProcessingMode = processing_mode_pb2.ProcessingMode
 _BUFFERED_TEXT_FIELDS = ("content", "reasoning", "reasoning_content", "refusal")
-
-
-def _reject_json_constant(value: str) -> None:
-    raise ValueError("Non-standard JSON constant")
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON key")
-        result[key] = value
-    return result
 
 
 def _header_value(key: str, value: bytes) -> base_pb2.HeaderValueOption:
@@ -94,23 +86,26 @@ def _immediate_response(status: int, message: str, details: str) -> pb.Processin
 
 class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorServicer):
     def __init__(
-        self, policy: GuardrailPolicyConfig | None = None, *, streaming: bool = False
+        self, policy: GuardrailPolicyConfig | None = None, *, streaming: bool = False,
+        policy_store: PolicyStore | None = None,
     ) -> None:
-        self.policy = policy
+        if policy_store is not None and (
+            policy is not None or policy_store.streaming != streaming
+        ):
+            raise ValueError("Policy store must match the server mode without a policy")
+        self.policy_store = (
+            policy_store if policy_store is not None
+            else PolicyStore(policy, streaming=streaming)
+        )
         self.streaming = streaming
-        if policy is None:
+        if self.policy_store.get_current() is None:
             logger.warning(
                 "No guardrail policy configured; response protection is disabled"
             )
-        elif streaming:
-            policy.build_window_scanner()
-        else:
-            # Fail startup on scanner construction errors; never silently disable a policy.
-            policy.build_scanners()
 
-    def _scan_body(self, body: bytes) -> bytes | None:
-        policy = self.policy
-        assert policy is not None
+    def _scan_body(
+        self, body: bytes, policy: GuardrailPolicyConfig
+    ) -> bytes | None:
         document = json.loads(
             body.decode("utf-8"),
             parse_constant=_reject_json_constant,
@@ -159,16 +154,17 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
         request_iterator: AsyncIterator[pb.ProcessingRequest],
         context: grpc.aio.ServicerContext,
     ) -> AsyncIterator[pb.ProcessingResponse]:
-        if self.streaming and self.policy is not None:
+        policy = self.policy_store.get_current()
+        if self.streaming and policy is not None:
             async with aclosing(
-                self._process_sse_response(request_iterator, context, self.policy)
+                self._process_sse_response(request_iterator, context, policy)
             ) as responses:
                 async for response in responses:
                     yield response
             return
         async for request in request_iterator:
             request_type = request.WhichOneof("request")
-            if self.policy is None:
+            if policy is None:
                 if request_type is None:
                     await context.abort(
                         grpc.StatusCode.INVALID_ARGUMENT, "Missing processing phase"
@@ -243,7 +239,7 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                     return
                 try:
                     scanned_body = await asyncio.to_thread(
-                        self._scan_body, request.response_body.body
+                        self._scan_body, request.response_body.body, policy
                     )
                 except Exception:
                     # Do not log model text or chained scanner exceptions.
@@ -257,7 +253,7 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
                 if scanned_body is None:
                     logger.info("Guardrail blocked response")
                     yield _immediate_response(
-                        403, self.policy.block_message, "guardrail_blocked"
+                        403, policy.block_message, "guardrail_blocked"
                     )
                     return
                 response = pb.BodyResponse()
@@ -409,20 +405,30 @@ class ExternalProcessorServicer(external_processor_pb2_grpc.ExternalProcessorSer
 async def serve(
     host: str = "[::]", port: int = 9000, *, policy: GuardrailPolicyConfig | None = None,
     streaming: bool = False,
+    policy_store: PolicyStore | None = None,
 ) -> None:
-    servicer = ExternalProcessorServicer(policy, streaming=streaming)
+    servicer = ExternalProcessorServicer(
+        policy, streaming=streaming, policy_store=policy_store
+    )
     server = grpc.aio.server()
     external_processor_pb2_grpc.add_ExternalProcessorServicer_to_server(
         servicer, server
     )
     address = f"{host}:{port}"
+    reload_task: asyncio.Task[None] | None = None
     try:
         if server.add_insecure_port(address) == 0:
             raise RuntimeError(f"Failed to bind ext_proc server to {address}")
         await server.start()
+        if servicer.policy_store.policy_path is not None:
+            reload_task = asyncio.create_task(servicer.policy_store.run())
         logger.info("ext_proc server listening on %s", address)
         await server.wait_for_termination()
     finally:
+        if reload_task is not None:
+            reload_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await reload_task
         await server.stop(grace=0)
 
 
@@ -433,16 +439,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.response_body_mode and args.policy is None:
         parser.error("--response-body-mode requires --policy")
-    policy = None
-    if args.policy is not None:
-        try:
-            with args.policy.open(encoding="utf-8") as source:
-                raw = json.load(source, object_pairs_hook=_unique_json_object,
-                                parse_constant=_reject_json_constant)
-            policy = GuardrailPolicyConfig.from_dict(raw)
-        except (OSError, ValueError) as exc:
-            parser.exit(2, f"Cannot load guardrail policy {args.policy}: {exc}\n")
-    asyncio.run(serve(policy=policy, streaming=args.response_body_mode == "STREAMED"))
+    streaming = args.response_body_mode == "STREAMED"
+    try:
+        policy_store = PolicyStore(policy_path=args.policy, streaming=streaming)
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"Cannot load guardrail policy {args.policy}: {exc}\n")
+    asyncio.run(serve(policy_store=policy_store, streaming=streaming))
 
 
 if __name__ == "__main__":
