@@ -18,6 +18,8 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +29,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/kaito-project/production-stack/test/e2e/deploy"
 	"github.com/kaito-project/production-stack/test/e2e/utils"
@@ -450,6 +456,105 @@ var _ = Describe("API Key Authentication", Ordered, utils.GinkgoLabelAuth, utils
 			Expect(response.Header.Values("Access-Control-Allow-Origin")).To(BeEmpty())
 			Expect(response.Header.Values("Access-Control-Allow-Credentials")).To(BeEmpty())
 			Expect(commaSeparatedHeaderTokens(response, "Vary")).NotTo(ContainElement("origin"))
+		})
+	})
+
+	Context("API key rotation", utils.GinkgoLabelStandardK8sOnly, func() {
+		It("preserves the old primary as secondary when rotating immediately after creation", func() {
+			clientset, err := utils.GetK8sClientset()
+			Expect(err).NotTo(HaveOccurred())
+			dynamicClient, err := utils.GetDynamicClient()
+			Expect(err).NotTo(HaveOccurred())
+			apiKeys := dynamicClient.Resource(utils.APIKeyGVK.GroupVersion().WithResource("apikeys")).Namespace(caseNamespace)
+			secrets := clientset.CoreV1().Secrets(caseNamespace)
+			original, err := apiKeys.Get(ctx, "default", metav1.GetOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				utils.ForgetNamespaceAuthHeaders(caseNamespace)
+			})
+
+			// Repeated fresh creations exercise the Secret/status write window
+			// without waiting for status or gateway propagation before rotation.
+			for attempt := 1; attempt <= 5; attempt++ {
+				By(fmt.Sprintf("recreating the APIKey for immediate rotation, attempt %d", attempt))
+				current, err := apiKeys.Get(ctx, original.GetName(), metav1.GetOptions{})
+				Expect(err).NotTo(HaveOccurred())
+				uid := current.GetUID()
+				propagation := metav1.DeletePropagationForeground
+				Expect(apiKeys.Delete(ctx, current.GetName(), metav1.DeleteOptions{
+					Preconditions:     &metav1.Preconditions{UID: &uid},
+					PropagationPolicy: &propagation,
+				})).To(Succeed())
+				Eventually(func(g Gomega) {
+					_, err := apiKeys.Get(ctx, current.GetName(), metav1.GetOptions{})
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "old APIKey must be deleted: %v", err)
+					_, err = secrets.Get(ctx, "llm-api-key", metav1.GetOptions{})
+					g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "old Secret must be deleted: %v", err)
+				}, time.Minute, 100*time.Millisecond).Should(Succeed())
+
+				replacement := &unstructured.Unstructured{Object: map[string]interface{}{
+					"apiVersion": utils.APIKeyGVK.GroupVersion().String(),
+					"kind":       utils.APIKeyGVK.Kind,
+					"metadata": map[string]interface{}{
+						"name":      original.GetName(),
+						"namespace": caseNamespace,
+					},
+					"spec": map[string]interface{}{},
+				}}
+				replacement.SetLabels(original.GetLabels())
+				replacement.SetAnnotations(original.GetAnnotations())
+				_, err = apiKeys.Create(ctx, replacement, metav1.CreateOptions{})
+				Expect(err).NotTo(HaveOccurred())
+
+				var oldPrimary [sha256.Size]byte
+				Eventually(func(g Gomega) {
+					secret, err := secrets.Get(ctx, "llm-api-key", metav1.GetOptions{})
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(len(secret.Data["apiKey"])).To(BeNumerically(">", 0))
+					oldPrimary = sha256.Sum256(secret.Data["apiKey"])
+				}, time.Minute, 100*time.Millisecond).Should(Succeed())
+
+				rotateAt := time.Now().UTC().Truncate(time.Second)
+				patch, err := json.Marshal(map[string]interface{}{
+					"spec": map[string]interface{}{
+						"rotation": map[string]interface{}{
+							"rotateAt":    rotateAt.Format(time.RFC3339),
+							"gracePeriod": "5m",
+						},
+					},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				_, err = apiKeys.Patch(ctx, original.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+				Expect(err).NotTo(HaveOccurred())
+
+				By("waiting for rotation acknowledgement, not just a changed Secret")
+				Eventually(func(g Gomega) {
+					current, err := apiKeys.Get(ctx, original.GetName(), metav1.GetOptions{})
+					g.Expect(err).NotTo(HaveOccurred())
+					rotatedAt, found, err := unstructured.NestedString(current.Object, "status", "lastRotatedAt")
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(found).To(BeTrue())
+					completedAt, err := time.Parse(time.RFC3339, rotatedAt)
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(completedAt.Before(rotateAt)).To(BeFalse())
+				}, time.Minute, 100*time.Millisecond).Should(Succeed())
+
+				secret, err := secrets.Get(ctx, "llm-api-key", metav1.GetOptions{})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(len(secret.Data["apiKey"])).To(BeNumerically(">", 0))
+				primary := sha256.Sum256(secret.Data["apiKey"])
+				Expect(primary).NotTo(Equal(oldPrimary), "rotation must generate a new primary")
+				Expect(sha256.Sum256(secret.Data["secondaryApiKey"])).To(Equal(oldPrimary),
+					"rotation must retain the primary clients read before requesting rotation")
+
+				By("checking subsequent reconciles do not regenerate either key")
+				Consistently(func(g Gomega) {
+					secret, err := secrets.Get(ctx, "llm-api-key", metav1.GetOptions{})
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(sha256.Sum256(secret.Data["apiKey"])).To(Equal(primary))
+					g.Expect(sha256.Sum256(secret.Data["secondaryApiKey"])).To(Equal(oldPrimary))
+				}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
+			}
 		})
 	})
 })
