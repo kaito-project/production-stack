@@ -7,7 +7,7 @@ dependencies:
   version: 0.7.4
 - name: gpu-node-mocker
   repository: file://../gpu-node-mocker
-  version: 0.5.4
+  version: 0.5.5
 - name: llm-gateway-apikey
   repository: oci://mcr.microsoft.com/aks/kaito/helm
   version: 0.1.8
@@ -16,6 +16,6 @@ dependencies:
   version: 0.1.8
 - name: productionstack-status-reporter
   repository: ""
-  version: 0.5.4
-digest: sha256:05f0d8a65e39194fd208642ca202275145f3e55efb383c146e985d9a508736be
-generated: "2026-12-15T07:37:46.201028026Z"
+  version: 0.5.5
+digest: sha256:b5ee2f96405b7eed2d1491f028ccc1de1197751a77ca29c6dd1d0eb05a2b7883
+generated: "2026-12-16T09:11:05.495571+11:00"
