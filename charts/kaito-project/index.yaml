@@ -3,9 +3,9 @@ entries:
   gpu-node-mocker:
   - apiVersion: v2
     appVersion: 0.5.4
-    created: "2026-12-07T01:38:22.168935262Z"
+    created: "2026-12-15T22:27:29.514457388Z"
     description: GPU Node Mocker controller for KAITO production-stack
-    digest: a057c70cebf47057c36d810a6fa7ac8f665b7247f4497f974ff0068057f5a40f
+    digest: aeae1a38b765bc88f5cba880225b9d9028d52de5ca7c1d45b14eb51fdf37b34e
     name: gpu-node-mocker
     type: application
     urls:
@@ -154,10 +154,10 @@ entries:
   modeldeployment:
   - apiVersion: v2
     appVersion: 0.5.4
-    created: "2026-12-07T01:38:22.170078042Z"
+    created: "2026-12-15T22:27:29.515552326Z"
     description: 'Deploys a KAITO InferenceSet together with the Istio DestinationRule
       and Gateway API HTTPRoute required to route inference traffic to it. '
-    digest: 570e164a6ffa4f39cbab36ceea313e621c05a619381843f9a5701ccb7a736c6f
+    digest: 3122c5986903382ef2814d160e549bac068429f6f1b3367a699a4b0867431b96
     name: modeldeployment
     type: application
     urls:
@@ -320,7 +320,7 @@ entries:
   modelharness:
   - apiVersion: v2
     appVersion: 0.5.4
-    created: "2026-12-07T01:38:22.17187482Z"
+    created: "2026-12-15T22:27:29.516951442Z"
     description: 'Per-namespace shared resources for production-stack workloads. One
       modelharness release per workload namespace provisions the artifacts every model
       deployment in that namespace shares: the Istio Gateway, the per-namespace EnvoyFilters
@@ -332,7 +332,7 @@ entries:
       consumed by clients. The cluster-wide components these reference (apikey-authz,
       BBR, and the model registry served by productionstack-status-reporter) are installed
       once per cluster by the `productionstack` umbrella chart. '
-    digest: 3c8b54c9714e35dc696c59b942350adcc13f3fcaf64c66fc05f7554828b00924
+    digest: 1f994892b64e20f8f84c835fb5b99c5381ba7c4756e713610c5bd7274bde3939
     name: modelharness
     type: application
     urls:
@@ -618,7 +618,7 @@ entries:
   productionstack:
   - apiVersion: v2
     appVersion: 0.5.4
-    created: "2026-12-07T01:38:22.177946185Z"
+    created: "2026-12-15T22:27:29.521622327Z"
     dependencies:
     - name: body-based-routing
       repository: ""
@@ -644,14 +644,14 @@ entries:
       tags:
       - gateway
       - auth
-      version: 0.1.7
+      version: 0.1.8
     - condition: llm-gateway-azureauth.enabled
       name: llm-gateway-azureauth
       repository: oci://mcr.microsoft.com/aks/kaito/helm
       tags:
       - gateway
       - auth
-      version: 0.1.7
+      version: 0.1.8
     - condition: productionstack-status-reporter.enabled
       name: productionstack-status-reporter
       repository: ""
@@ -669,7 +669,7 @@ entries:
       them under the subchart''s name, e.g.:      body-based-routing:       bbr:         replicas:
       2  Adding a new cluster-level component is a matter of dropping its chart under
       `charts/` and appending a new entry to the `dependencies` list below. '
-    digest: 8e6488adcfd1cd4988de71fed5208dc7a743ffedb21338958261767e75706f26
+    digest: 1d3ac77e71796876cee097f64f439153c58ba19f836b324394a0e31e5ad87d57
     home: https://github.com/kaito-project/production-stack
     keywords:
     - kaito
@@ -1538,4 +1538,4 @@ entries:
     urls:
     - https://kaito-project.github.io/production-stack/charts/kaito-project/productionstack-0.2.0.tgz
     version: 0.2.0
-generated: "2026-12-07T01:38:22.1674628Z"
+generated: "2026-12-15T22:27:29.51278802Z"
