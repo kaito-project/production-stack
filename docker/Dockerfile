@@ -1,5 +1,5 @@
 # Build stage
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/oss/go/microsoft/golang:1.27.5 AS builder
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/oss/go/microsoft/golang:1.26.12 AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /workspace
