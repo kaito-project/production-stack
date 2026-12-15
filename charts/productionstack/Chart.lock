@@ -10,12 +10,12 @@ dependencies:
   version: 0.5.4
 - name: llm-gateway-apikey
   repository: oci://mcr.microsoft.com/aks/kaito/helm
-  version: 0.1.7
+  version: 0.1.8
 - name: llm-gateway-azureauth
   repository: oci://mcr.microsoft.com/aks/kaito/helm
-  version: 0.1.7
+  version: 0.1.8
 - name: productionstack-status-reporter
   repository: ""
   version: 0.5.4
-digest: sha256:3d83f4847ff1fc740016e5523feb69c0250447c7edd54b78bbb1a5743e7f5df7
-generated: "2026-12-07T10:56:20.335995+11:00"
+digest: sha256:05f0d8a65e39194fd208642ca202275145f3e55efb383c146e985d9a508736be
+generated: "2026-12-15T07:37:46.201028026Z"
