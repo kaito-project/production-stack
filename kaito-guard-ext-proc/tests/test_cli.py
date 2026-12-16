@@ -19,7 +19,9 @@ def test_cli_loads_policy_before_serving(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(server, "serve", serve)
     server.main(args)
     serve.assert_awaited_once()
-    assert serve.await_args.kwargs["policy"].action == "redact"
+    store = serve.await_args.kwargs["policy_store"]
+    assert store.get_current().action == "redact"
+    assert store.policy_path == policy
     assert serve.await_args.kwargs["streaming"] is (mode == "STREAMED")
 
 
