@@ -33,9 +33,21 @@
       "additionalProperties": false,
       "description": "OpenAI-compatible model discovery endpoint (GET /v1/models, GET /v1/models/{id}). The Service name is pinned; port must match the modelharness chart's modelsAPI.servicePort.",
       "properties": {
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "probe": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Live probing of each deployment's leader pods (GET /v1/models through the API-server pods/proxy subresource).",
+          "properties": {
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "deadlineSeconds": { "type": "integer", "minimum": 1 },
+            "maxInflight": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["port", "timeoutSeconds", "deadlineSeconds", "maxInflight"]
+        }
       },
-      "required": ["port"]
+      "required": ["port", "probe"]
     },
     "controlPlane": {
       "type": "object",

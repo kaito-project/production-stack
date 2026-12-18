@@ -152,16 +152,16 @@ the correct pool received the request. EPP-side counters corroborate the schedul
 
 ### Model discovery — `GET /v1/models` and `GET /v1/models/{id}`
 
-The namespace Gateway routes both paths to the cluster-wide `productionstack-status-reporter`, which answers from an informer cache of the `InferenceSet`s in the caller's own namespace. The route is the harness-owned `models-api` HTTPRoute, which Istio places ahead of the catch-all routes in `model-not-found-direct`; without it a bodyless GET gets no `X-Gateway-Model-Name` from BBR and falls through to the unconditional `400 invalid_request_body`.
+The namespace Gateway routes both paths to the cluster-wide `productionstack-status-reporter`, which reads the `InferenceSet`s in the caller's own namespace from an informer cache and probes their leader pods' `GET /v1/models` through the API-server pods/proxy subresource. The route is the harness-owned `models-api` HTTPRoute, which Istio places ahead of the catch-all routes in `model-not-found-direct`; without it a bodyless GET gets no `X-Gateway-Model-Name` from BBR and falls through to the unconditional `400 invalid_request_body`.
 
-The endpoint is a **registry**, not a health check: a model is listed as soon as its `InferenceSet` exists, whether or not it is currently serving.
+The listing is **live**: a model is listed only while one of its Ready leader pods reports it, so a deployment that is starting, scaled to zero or failed is omitted. The cases below run after the case's deployments serve traffic, and poll the listing until it converges.
 
 * Namespace listing — `GET /v1/models` returns `200` with `{"object":"list","data":[...]}` containing exactly the case namespace's models, sorted by `id`. Each entry carries `object: "model"`, `owned_by: "kaito"`, and a non-zero `created` (the `InferenceSet` creation time). Exact-set equality doubles as the cross-namespace isolation assertion — models from other cases' namespaces must never appear.
 * `id` is the invocation key — Every listed `id` equals the deployment name that `X-Gateway-Model-Name` matches, so discovery and invocation agree (a client can feed a listed `id` straight into the `model` field).
 * Single-model retrieve — `GET /v1/models/{id}` returns `200` with a **bare** model object (no `data` envelope) that is field-for-field identical to that model's entry in the listing.
 * Unknown model — `GET /v1/models/unknown` returns `404` with `code: model_not_found` and `type: invalid_request_error`, the same envelope the Gateway catch-all uses for an unroutable model, so "model does not exist" has one representation across the data plane.
 * Method enforcement — `POST /v1/models` returns `405` with an `Allow: GET` header.
-* Prefix isolation — `GET /v1/modelsfoo` must NOT be answered by the registry. The `models-api` route is a Gateway API `PathPrefix: /v1/models`, which matches whole path elements, so it covers `/v1/models/{id}` but not sibling paths.
+* Prefix isolation — `GET /v1/modelsfoo` must NOT be answered by model discovery. The `models-api` route is a Gateway API `PathPrefix: /v1/models`, which matches whole path elements, so it covers `/v1/models/{id}` but not sibling paths.
 * No model deployed — in a namespace with only the modelharness installed, `GET /v1/models` returns `200` with an empty `data` list and `GET /v1/models/{id}` returns `404 model_not_found`. On an App Routing cluster the request goes to the namespace hostname, so this also proves the harness's `models-api` route publishes it to DNS before any modeldeployment exists.
 * Authentication (see *API Key Authentication*) — with `auth.enabled`, both discovery paths return `401` without a key and with an invalid key, and `200` with a valid one. `ext_authz` is an HTTP filter and therefore runs before route selection, so discovery is covered by the same policy as inference traffic.
 

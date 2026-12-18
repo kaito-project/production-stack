@@ -83,6 +83,10 @@ spec:
             - --local-csi-manager-deployment={{ .Values.controlPlane.localCSIDriver.managerDeployment }}
             - --local-csi-node-daemonset={{ .Values.controlPlane.localCSIDriver.nodeDaemonSet }}
             - --models-api-bind-address=:{{ .Values.modelsAPI.port }}
+            - --models-api-probe-port={{ .Values.modelsAPI.probe.port }}
+            - --models-api-probe-timeout-seconds={{ .Values.modelsAPI.probe.timeoutSeconds }}
+            - --models-api-deadline-seconds={{ .Values.modelsAPI.probe.deadlineSeconds }}
+            - --models-api-max-inflight-probes={{ .Values.modelsAPI.probe.maxInflight }}
           ports:
             - name: metrics
               containerPort: 8080

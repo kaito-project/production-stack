@@ -62,8 +62,14 @@ func SetupWithManager(mgr ctrl.Manager, cfg config.Config) error {
 	}
 
 	if cfg.ModelsAPIBindAddress != "" {
-		if err := modelsapi.SetupWithManager(mgr, cfg.ModelsAPIBindAddress,
-			ctrl.Log.WithName("models-api")); err != nil {
+		if err := modelsapi.SetupWithManager(mgr, modelsapi.Options{
+			Addr:         cfg.ModelsAPIBindAddress,
+			Clientset:    cs,
+			ProbePort:    cfg.ModelsAPIProbePort,
+			ProbeTimeout: cfg.ModelsAPIProbeTimeout,
+			Deadline:     cfg.ModelsAPIDeadline,
+			MaxInflight:  cfg.ModelsAPIMaxInflightProbes,
+		}, ctrl.Log.WithName("models-api")); err != nil {
 			return fmt.Errorf("set up models API: %w", err)
 		}
 	}

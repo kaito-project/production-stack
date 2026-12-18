@@ -43,9 +43,11 @@ leaderElection:
 
 # modelsAPI serves the OpenAI-compatible model discovery endpoints
 # (`GET /v1/models` and `GET /v1/models/{id}`) for every modelharness-managed
-# workload namespace, aggregating the InferenceSets registered in the caller's
-# own namespace. It is a registry view, not a health check: a model is listed as
-# soon as its InferenceSet exists, regardless of whether it is serving yet.
+# workload namespace, aggregating the InferenceSets in the caller's own
+# namespace. The listing is live and best-effort: a deployment is listed only
+# when one of its Ready leader pods reports it in its own `GET /v1/models` at
+# request time, so deployments that are starting, scaled to zero, failed or
+# unreachable before the deadline are omitted.
 #
 # Unlike the event-emitting reporter loop, this endpoint runs on EVERY replica
 # (it opts out of leader election) because it sits behind a Service.
@@ -58,6 +60,20 @@ leaderElection:
 # kube-system).
 modelsAPI:
   port: 8082
+  # Leader pods are probed through the API-server pods/proxy subresource.
+  probe:
+    # Inference-server port on each leader pod (KAITO serves on 5000).
+    port: 5000
+    # Timeout of one leader-pod probe; deadlineSeconds also caps it.
+    timeoutSeconds: 2
+    # Deadline of one models-API request; deployments not proven serving by
+    # then are omitted. Keep it below the modelharness `modelsAPI.timeout`
+    # (10s by default), or clients get a Gateway timeout instead of a partial
+    # list.
+    deadlineSeconds: 5
+    # Maximum concurrent probes per reporter replica, bounding the load a burst
+    # of discovery requests puts on the API server.
+    maxInflight: 32
 
 # Install namespaces of the cluster-layer components the reporter probes. Only
 # the readiness of a Deployment or DaemonSet that exists is checked: the

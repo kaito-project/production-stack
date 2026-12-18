@@ -36,6 +36,7 @@ import (
 	"github.com/kaito-project/production-stack/pkg/productionstack-status-reporter/config"
 	"github.com/kaito-project/production-stack/pkg/productionstack-status-reporter/controllers"
 	"github.com/kaito-project/production-stack/pkg/productionstack-status-reporter/evaluator/util"
+	"github.com/kaito-project/production-stack/pkg/productionstack-status-reporter/modelsapi"
 )
 
 var (
@@ -81,6 +82,10 @@ func main() {
 		metricPort            int
 		modelStreaming        bool
 		modelsAPIAddr         string
+		probePort             int
+		probeTimeoutSeconds   int
+		modelsAPIDeadline     int
+		maxInflightProbes     int
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
@@ -121,6 +126,14 @@ func main() {
 	flag.BoolVar(&modelStreaming, "model-streaming-enabled", cfg.ModelStreamingEnabled, "Must match KAITO's ModelStreaming feature gate; selects the ModelMirror downloader for InferenceSets that do not opt out of streaming.")
 	flag.StringVar(&modelsAPIAddr, "models-api-bind-address", cfg.ModelsAPIBindAddress,
 		"The address the OpenAI-compatible model discovery endpoint binds to (empty disables it).")
+	flag.IntVar(&probePort, "models-api-probe-port", cfg.ModelsAPIProbePort,
+		"Inference-server port the models API probes for GET /v1/models on each leader pod.")
+	flag.IntVar(&probeTimeoutSeconds, "models-api-probe-timeout-seconds", int(cfg.ModelsAPIProbeTimeout/time.Second),
+		"Timeout of one models-API probe of a leader pod; --models-api-deadline-seconds also caps it.")
+	flag.IntVar(&modelsAPIDeadline, "models-api-deadline-seconds", int(cfg.ModelsAPIDeadline/time.Second),
+		"Deadline of one models-API request; keep it below the Gateway route timeout.")
+	flag.IntVar(&maxInflightProbes, "models-api-max-inflight-probes", cfg.ModelsAPIMaxInflightProbes,
+		"Maximum concurrent models-API probes per replica.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -152,6 +165,10 @@ func main() {
 	cfg.StartupGracePeriod = time.Duration(startupGraceSeconds) * time.Second
 	cfg.EventRefreshInterval = time.Duration(eventRefreshSeconds) * time.Second
 	cfg.ModelsAPIBindAddress = modelsAPIAddr
+	cfg.ModelsAPIProbePort = probePort
+	cfg.ModelsAPIProbeTimeout = time.Duration(probeTimeoutSeconds) * time.Second
+	cfg.ModelsAPIDeadline = time.Duration(modelsAPIDeadline) * time.Second
+	cfg.ModelsAPIMaxInflightProbes = maxInflightProbes
 	if err := cfg.Validate(); err != nil {
 		setupLog.Error(err, "invalid configuration")
 		os.Exit(1)
@@ -164,12 +181,13 @@ func main() {
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       leaderElectionID,
 		Cache: cache.Options{
-			// The models API only ever resolves modelharness-managed namespaces,
-			// so caching the rest would be dead weight on a large cluster.
+			// Only the models API reads these from the cache, and only managed
+			// namespaces and leader pods; other Pod reads use the clientset.
 			ByObject: map[client.Object]cache.ByObject{
 				&corev1.Namespace{}: {
 					Label: labels.SelectorFromSet(labels.Set{util.ManagedByLabel: util.ManagedByValue}),
 				},
+				&corev1.Pod{}: {Label: modelsapi.LeaderPodSelector()},
 			},
 		},
 	})
