@@ -47,6 +47,11 @@ the [0.2.2 release](https://github.com/kaito-project/kaito-guardrail-core/releas
 `xds-protos`, published by the gRPC project, supplies the generated Envoy
 protobuf messages and service.
 
+For a pinned compatibility matrix, reproducible characterization tests, and
+unresolved product decisions, see [the compatibility audit](COMPATIBILITY.md).
+It distinguishes rejection, omission, and unscanned pass-through; it is not a
+claim of full OpenAI/vLLM or agentgateway compatibility.
+
 ## Guardrail policy configuration adaptation
 
 `ext_proc.policy.GuardrailPolicyConfig` validates an already-decoded guardrail
