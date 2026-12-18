@@ -16,6 +16,22 @@ config: ""
 # modelAccessSecret names the Secret holding the Hugging Face access credentials.
 modelAccessSecret: ""
 
+# lora configures LoRA adapters served on top of the base model, rendered as spec.template.inference.adapters.
+# vLLM serves each adapter as the model ID `<name>/<adapter name>`. Adapters cannot be changed after install;
+# see the chart README for the required KAITO version.
+lora:
+  # adapters lists at most 10 adapters; empty serves the base model only. Each entry needs a unique `name`
+  # (a DNS-1123 label of at most 31 characters) and exactly one source: `image` (adapter files under /data,
+  # with optional `imagePullSecrets`) or `volumeSource` (persistentVolumeClaim, csi, azureFile or nfs).
+  adapters: []
+  # - name: legal
+  #   image: myacr.azurecr.io/adapters/legal:v1
+  #   imagePullSecrets: [acr-pull]
+  # - name: medical
+  #   volumeSource:
+  #     persistentVolumeClaim:
+  #       claimName: adapters-medical
+
 # instanceType is the VM instance type of the GPU nodes; "" omits it. Required with node auto-provisioning;
 # optional on BYO-node clusters, where it restricts GPU nodes to node.kubernetes.io/instance-type=<instanceType>.
 instanceType: "Standard_NV36ads_A10_v5"
